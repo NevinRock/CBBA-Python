@@ -220,7 +220,6 @@ class CBBA(object):
         iter_prev = 0
         done_flag = False
         # Last round in which any robot's winner or winning-bid list changed.
-        last_change_round = 0
 
         # Convergence bookkeeping (does not change the algorithm): the last round in
         # which any agent's winner or winning-bid list changed. Rounds after it are
@@ -288,9 +287,9 @@ class CBBA(object):
         # The allocation has settled once the round after the last change has
         # shared that change. Later rounds only satisfy the quiet stopping rule.
         # A run cut off by round_budget while still changing has not settled.
-        self.allocation_settled = last_change_round < self.iterations
-        self.settled_round = (min(last_change_round + 1, self.iterations)
-                              if last_change_round else 0)
+        self.allocation_settled = self.last_change_round < self.iterations
+        self.settled_round = (min(self.last_change_round + 1, self.iterations)
+                              if self.last_change_round else 0)
         self.broadcasts_until_settled = sum(self.broadcast_history[:self.settled_round])
 
         # Map path and bundle values to actual task indices
