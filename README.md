@@ -1,5 +1,30 @@
 # CBBA-Python: event-driven communication and failure re-auction
 
+## Experiment 4: disagreement-triggered repair
+
+The earlier experiments showed that spatial scoping can reduce the cost of
+re-auctioning and that a lost update can leave ED-CBBA robots with conflicting
+winner lists. Periodic full-state refresh gives missed updates another
+delivery opportunity. Experiment 4 tests whether exchanging compact digests
+and requesting full state after repeated disagreement can retain that
+reliability while reducing traffic. It keeps the auction global to isolate
+the communication policy.
+
+- [Experiment proposal](DT-ED-CBBA_Experiment_Proposal.md) describes the
+  hypotheses, protocol, primary matrix and proposed sensitivity studies.
+- [Run and analysis guide](DT-ED-CBBA_Runs.md) records the implementation,
+  reproduction commands, results and remaining work.
+- [Primary results](results/dt_ed_cbba/formal/summary.csv) cover 7,200 runs
+  using paired seeds across four methods, three team sizes, two topologies and
+  six loss rates.
+
+At 30% loss with 24 robots on a barely connected graph, targeted repair
+produced 49/50 valid allocations, compared with 17/50 for plain ED-CBBA and
+50/50 for periodic refresh. Targeted repair used 57.6% fewer modeled
+link-attempt bytes than refresh. At 60% loss on the same topology, its
+validity fell to 17/50 versus 45/50 for refresh. The trade-off depends on
+network conditions.
+
 This repository implements the Consensus-Based Bundle Algorithm (CBBA) for
 multi-robot task allocation. It also includes an event-driven communication
 mode based on [Sao et al., *Event Driven CBBA with Reduced Communication*
