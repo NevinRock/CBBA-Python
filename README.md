@@ -1,5 +1,25 @@
 # CBBA-Python: event-driven communication and failure re-auction
 
+## Experiment results at a glance
+
+The table shows selected 24-robot conditions from the main studies. Each
+comparison uses its own baseline and measurement window.
+
+| Experiment | Condition and comparison | Communication cost per run (mean) | Allocation outcome |
+| --- | --- | --- | --- |
+| [1. Homogeneous recovery](doc/homogeneous/final_report.md) | Fully compatible robots, single failure. Standard → global ED → scoped ED | **127.3 → 103.6 → 46.1** broadcasts through the report's settled endpoint. Scoping saved **55.5%** versus global ED. | All methods assigned every task. Scoped ED recovered locally in **28/30** trials. |
+| [2. Exclusive capabilities](doc/exclusive_capabilities/summary.md) | Air-only and ground-only tasks, capacity 5, 10% incumbent bid bonus. Standard → global ED → scoped ED | **130.3 → 106.6 → 50.3** settled broadcasts. Scoping saved **52.8%** versus global ED. | All methods assigned every task. Scoped ED recovered locally in **21/30** trials. |
+| [3. Shared capabilities](results/exp3_shared/baseline/trials.csv) | Air-only, ground-only and shared tasks, random single failure, full communication. Standard → global ED → scoped ED | **123.4 → 99.8 → 58.6** broadcasts through the report's settled endpoint. Scoping saved **41.3%** versus global ED. | All methods assigned every task in this 24-robot condition. Scoped ED recovered locally in **21/30** trials. |
+| [3B. Packet-loss stress test](research_log/findings/exp3b-breaking-points.md) | Barely connected graph, 30% loss. Standard → global ED → ED + refresh | **828 → 237 → 369** broadcasts under the legacy stopping rule. | Final consistency was **50/50 → 11/50 → 49/50**. |
+| [4. Disagreement-triggered repair](results/dt_ed_cbba/formal/summary.csv) | Barely connected graph, 30% loss, 100 rounds. Standard → global ED → ED + refresh → DT-ED | **11.31 → 1.20 → 3.26 → 1.38 MB** of modeled directed link-attempt traffic (decimal MB). DT saved **57.6%** versus refresh. | Valid, consistent allocations were **50/50 → 17/50 → 50/50 → 49/50**. |
+
+Experiments 1–3 use the report's common broadcast endpoint, one round after
+the last allocation-list change. Some original summaries use a different
+endpoint or pool multiple failure modes. Experiment 3B reports historical
+consistency under its legacy stopping rule. Experiment 4 checks agreement
+and allocation validity at round 100, and its byte ledger includes digests,
+requests, responses and retries. Read the savings within each row.
+
 ## Experiment 4: disagreement-triggered repair
 
 The earlier experiments showed that spatial scoping can reduce the cost of
