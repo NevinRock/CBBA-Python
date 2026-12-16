@@ -12,11 +12,16 @@ from pathlib import Path
 
 from run_exp3_shared import (CONFIG_PATH, auction, build_mission, connect_threshold,
                              evaluate, graph_stats, load_config, trial_seed)
+from CBBA import CBBA
 from DisagreementRepair import RepairCBBA
 
 
-def run(job):
-    size, seed, topologies, losses, rounds = job
+METHODS = ("standard", "ed", "refresh", "dt")
+
+
+def prepare(size, seed):
+    """The paired mission: robots, tasks, the initial allocation and the failed robot.
+    Every method and condition of (size, seed) re-auctions from this same mission."""
     config = load_config(CONFIG_PATH)
     agents, tasks, world = build_mission(config, size, seed)
     ids = [a.agent_id for a in agents]
@@ -27,64 +32,106 @@ def run(job):
     owners = {t: record["agent"] for t, record in initial.items()}
     failed = random.Random(f"bp-{trial_seed(size, seed)}").choice(sorted(set(owners.values())))
     survivors = [a for a in agents if a.agent_id != failed]
-    live = [a.agent_id for a in survivors]
-    incumbents = {t: a for t, a in owners.items() if a != failed}
-    mission = dict(size=size, seed=seed, failed=failed,
-                   robots=[vars(a) for a in agents], tasks=[vars(t) for t in tasks],
-                   initial_paths=paths, initial_times=times)
+    return dict(config=config, size=size, seed=seed, agents=agents, tasks=tasks, world=world,
+                task_ids=task_ids, failed=failed, survivors=survivors,
+                live=[a.agent_id for a in survivors],
+                incumbents={t: a for t, a in owners.items() if a != failed},
+                initial_paths=paths, initial_times=times)
+
+
+def channel(m, topology, loss):
+    """Radio range (None for a complete graph) and erasure seed for one condition."""
+    radius = (connect_threshold([(a.x, a.y) for a in m["survivors"]]) + 1e-9
+              if topology == "threshold" else None)
+    channel_seed = int.from_bytes(hashlib.blake2s(
+        f"{m['size']}:{m['seed']}:{topology}:{loss}".encode(), digest_size=8).digest(), "big")
+    return radius, channel_seed
+
+
+def allocation_status(m, winners, bids, paths, times, scores):
+    """(consistent, valid, records, duplicates) of the survivors' beliefs and plans.
+
+    winners/bids are per-survivor lists indexed by local robot and sorted task ID;
+    paths/times/scores are per-survivor lists of task IDs and their start times/bids."""
+    live, task_ids = m["live"], m["task_ids"]
+    consistent = all(z == winners[0] and all(abs(a - b) <= 1e-5 for a, b in zip(y, bids[0]))
+                     for z, y in zip(winners, bids))
+    records, duplicates = evaluate(m["config"], m["survivors"], m["tasks"],
+                                   dict(zip(live, paths)), dict(zip(live, times)))
+    expected = [live.index(records[t]["agent"]) if t in records else -1
+                for t in sorted(task_ids)]
+    path_bids = {t: bid for path, row in zip(paths, scores) for t, bid in zip(path, row)}
+    bid_match = all(abs(bids[0][j] - path_bids.get(t, -1)) <= 1e-5
+                    for j, t in enumerate(sorted(task_ids)))
+    valid = consistent and not duplicates and bid_match and expected == winners[0]
+    return consistent, valid, records, duplicates
+
+
+def run_method(m, topology, loss, method, rounds, trace=False):
+    """Re-auction the paired mission with one method; returns (row, solver).
+    trace=True records a per-round trace in solver.trace without changing the result."""
+    radius, channel_seed = channel(m, topology, loss)
+    row = dict(size=m["size"], seed=m["seed"], topology=topology, loss=loss,
+               method=method, failed=m["failed"], channel_seed=channel_seed,
+               radio_range=radius, rounds=rounds, error="")
+    tasks, live = m["tasks"], m["live"]
+    factory = RepairCBBA if method == "dt" else CBBA
+    if trace:
+        def factory(config, cls=factory):
+            solver = cls(config)
+            solver.trace = []
+            return solver
+    paths, times, stats = auction(
+        m["config"], m["survivors"], tasks, m["world"], live, m["task_ids"], method != "standard",
+        owner=m["incumbents"], comm_range=radius, round_budget=rounds,
+        refresh_interval=5 if method == "refresh" else None,
+        packet_loss_probability=loss, communication_seed=channel_seed, solver_factory=factory)
+    solver = stats["solver"]
+    assert graph_stats(solver.graph)[0]
+    states = getattr(solver, "control", {})
+    counts = {name: states.get(name, 0) for name in (
+        "digest_broadcasts", "digest_attempts", "request_attempts",
+        "repair_attempts", "digest_delivered", "request_delivered",
+        "repair_delivered", "retries")}
+    state_bytes = 17 + 12 * len(tasks) + 4 * len(live)
+    unicast_bytes = counts["request_attempts"] * 37 + counts["repair_attempts"] * (state_bytes + 4)
+    consistent, valid, records, duplicates = allocation_status(
+        m, solver.winners_list, solver.winner_bid_list, [paths[a] for a in live],
+        [times[a] for a in live], solver.scores_list)
+    by_task = {t.task_id: t for t in tasks}
+    score = sum(by_task[t].task_value * math.exp(-by_task[t].discount *
+                (record["start"] - by_task[t].start_time)) for t, record in records.items())
+    row.update(counts, consistent=int(consistent), valid=int(valid),
+               assigned=len(records), duplicates=duplicates, score=score,
+               state_broadcasts=solver.total_broadcasts,
+               state_attempts=solver.total_packet_attempts,
+               state_delivered=solver.total_packets_delivered,
+               last_change=solver.last_change_round,
+               sender_bytes=state_bytes * solver.total_broadcasts +
+               counts["digest_broadcasts"] * 33 + unicast_bytes,
+               link_bytes=state_bytes * solver.total_packet_attempts +
+               counts["digest_attempts"] * 33 + unicast_bytes)
+    return row, solver
+
+
+def run(job):
+    size, seed, topologies, losses, rounds = job
+    m = prepare(size, seed)
+    mission = dict(size=size, seed=seed, failed=m["failed"],
+                   robots=[vars(a) for a in m["agents"]], tasks=[vars(t) for t in m["tasks"]],
+                   initial_paths=m["initial_paths"], initial_times=m["initial_times"])
     rows = []
     for topology in topologies:
-        radius = (connect_threshold([(a.x, a.y) for a in survivors]) + 1e-9
-                  if topology == "threshold" else None)
         for loss in losses:
-            channel_seed = int.from_bytes(hashlib.blake2s(
-                f"{size}:{seed}:{topology}:{loss}".encode(), digest_size=8).digest(), "big")
-            for method in ("standard", "ed", "refresh", "dt"):
-                row = dict(size=size, seed=seed, topology=topology, loss=loss,
-                           method=method, failed=failed, channel_seed=channel_seed,
-                           radio_range=radius, rounds=rounds, error="")
+            for method in METHODS:
                 try:
-                    options = {"solver_factory": RepairCBBA} if method == "dt" else {}
-                    paths, times, stats = auction(
-                        config, survivors, tasks, world, live, task_ids, method != "standard",
-                        owner=incumbents, comm_range=radius, round_budget=rounds,
-                        refresh_interval=5 if method == "refresh" else None,
-                        packet_loss_probability=loss, communication_seed=channel_seed, **options)
-                    solver = stats["solver"]
-                    assert graph_stats(solver.graph)[0]
-                    states = getattr(solver, "control", {})
-                    counts = {name: states.get(name, 0) for name in (
-                        "digest_broadcasts", "digest_attempts", "request_attempts",
-                        "repair_attempts", "digest_delivered", "request_delivered",
-                        "repair_delivered", "retries")}
-                    state_bytes = 17 + 12 * len(tasks) + 4 * len(live)
-                    unicast_bytes = counts["request_attempts"] * 37 + counts["repair_attempts"] * (state_bytes + 4)
-                    consistent = all(z == solver.winners_list[0] and all(
-                        abs(a - b) <= 1e-5 for a, b in zip(y, solver.winner_bid_list[0]))
-                        for z, y in zip(solver.winners_list, solver.winner_bid_list))
-                    records, duplicates = evaluate(config, survivors, tasks, paths, times)
-                    expected = [live.index(records[t]["agent"]) if t in records else -1
-                                for t in sorted(task_ids)]
-                    path_bids = {t: bid for path, bids in zip(solver.path_list, solver.scores_list)
-                                 for t, bid in zip(path, bids)}
-                    bid_match = all(abs(solver.winner_bid_list[0][j] - path_bids.get(t, -1)) <= 1e-5
-                                    for j, t in enumerate(sorted(task_ids)))
-                    valid = consistent and not duplicates and bid_match and expected == solver.winners_list[0]
-                    by_task = {t.task_id: t for t in tasks}
-                    score = sum(by_task[t].task_value * math.exp(-by_task[t].discount *
-                                (record["start"] - by_task[t].start_time)) for t, record in records.items())
-                    row.update(counts, consistent=int(consistent), valid=int(valid),
-                               assigned=len(records), duplicates=duplicates, score=score,
-                               state_broadcasts=solver.total_broadcasts,
-                               state_attempts=solver.total_packet_attempts,
-                               state_delivered=solver.total_packets_delivered,
-                               last_change=solver.last_change_round,
-                               sender_bytes=state_bytes * solver.total_broadcasts +
-                               counts["digest_broadcasts"] * 33 + unicast_bytes,
-                               link_bytes=state_bytes * solver.total_packet_attempts +
-                               counts["digest_attempts"] * 33 + unicast_bytes)
+                    row, _ = run_method(m, topology, loss, method, rounds)
                 except Exception as exc:
-                    row["error"] = f"{type(exc).__name__}: {exc}"
+                    radius, channel_seed = channel(m, topology, loss)
+                    row = dict(size=size, seed=seed, topology=topology, loss=loss,
+                               method=method, failed=m["failed"], channel_seed=channel_seed,
+                               radio_range=radius, rounds=rounds,
+                               error=f"{type(exc).__name__}: {exc}")
                 rows.append(row)
     return mission, rows
 

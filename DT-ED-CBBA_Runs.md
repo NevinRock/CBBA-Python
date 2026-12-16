@@ -60,7 +60,7 @@ Use fresh output directories. The runner writes mission inputs and trial rows as
 
 The solver keeps the existing draw stream for ordinary state messages and draws control deliveries independently by class and directed link. If ordinary and repair state both arrive from one sender in a round, consensus applies their identical round-start snapshot once and the ledger charges both transmissions. Only an ordinary broadcast updates the ordinary ED send history. Byte counts use the proposal's application-layer sizing model. The transport is an in-process simulation with one episode per solve and no delayed packet delivery or replay.
 
-Current exports cover final consistency, path ownership and bid agreement, schedule validation, coverage, score, communication counts and byte totals. The analysis script gives cell summaries and paired headline comparisons. Sensitivity sweeps, a round-by-round validity trace, and wire serialization are follow-on work.
+Current exports cover final consistency, path ownership and bid agreement, schedule validation, coverage, score, communication counts and byte totals. The analysis script gives cell summaries and paired headline comparisons. Sensitivity sweeps and wire serialization are follow-on work. A round-by-round trace is available for single runs (see Demo clip).
 
 ## Paper statistics and figures
 
@@ -95,3 +95,33 @@ equal `headline.json`. The paper repository rounds them into LaTeX macros.
 `test/test_dt_ed_cbba_paper_stats.py` checks Table I, the figure data and each
 prose value, rounded as the paper prints it, against the draft. It also checks
 that the figure script writes all three PDFs.
+
+## Demo clip
+
+`test/render_dt_demo.py` replays one formal mission with per-round tracing on and
+renders an MP4 for the video. It needs Matplotlib and `ffmpeg` on `PATH`. The clip
+in the video was made with
+
+```bash
+python test/render_dt_demo.py --size 24 --seed 7 --topology threshold --loss 0.3 --method ed dt --fps 10
+# -> dist/demo_ed_vs_dt_n24_seed7_threshold_loss30.mp4 (1920x1080, 40 s)
+```
+
+Seed 7 is a headline-condition mission (24 robots, minimum connected range, 30%
+loss) where plain ED-CBBA ends inconsistent and DT-ED-CBBA ends valid. Robot 18
+fails and its three tasks are released. The two panels share the mission, the
+failure and the erasure draws. Each round shows the robots that broadcast their state message,
+delivered and lost transmissions, digest exchanges with mismatches highlighted,
+and repair requests and responses, plus a status line saying whether the
+survivors' allocation is currently consistent and valid. Rounds play at 0.8 s
+until five rounds after the last belief change of either method, then at 0.1 s.
+
+Pass `--method dt` (or any one method) for a single panel, and `--still ROUND` to
+write one PNG frame instead of a video (round 0 is the failure frame). The
+script stops if a replayed run differs from `results/dt_ed_cbba/formal/trials.csv`,
+including the consistency and validity shown on the last round.
+
+Tracing is opt-in per solver (`solver.trace = []`, or `run_method(..., trace=True)`).
+It only reads solver state and draws no random numbers, so the formal results are
+unchanged. `test/test_dt_trace.py` checks the untraced runner against the formal
+rows, and checks that a traced run gives the same row and the same final status.

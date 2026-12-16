@@ -45,7 +45,12 @@ class CBBA(object):
             config_data = json.load(json_file)
         """
 
-        # List agent types 
+        # Optional per-round trace for visualisation. Off (None) by default; set it to
+        # an empty list before solve() to record one dict per round. Tracing only
+        # reads state and never draws random numbers, so results are unchanged.
+        self.trace = None
+
+        # List agent types
         self.agent_types = config_data["AGENT_TYPES"]
         # List task types
         self.task_types = config_data["TASK_TYPES"]
@@ -256,6 +261,9 @@ class CBBA(object):
                 if new_bid_flag:
                     iter_prev = iter_idx
 
+            if self.trace is not None:
+                self._trace_beliefs()
+
             if (self.winners_list, self.winner_bid_list) != consensus_state:
                 self.last_change_round = iter_idx
                 consensus_state = (copy.deepcopy(self.winners_list),
@@ -330,6 +338,18 @@ class CBBA(object):
                             for i in range(len(self.scores_list))]
 
         return self.path_list, self.times_list
+
+    def _trace_beliefs(self):
+        """Add every robot's end-of-round beliefs and plan to the current trace entry.
+        Paths use task IDs, as solve() returns them."""
+        task_id = lambda j: self.TaskList[j].task_id  # noqa: E731
+        self.trace[-1].update(
+            winners=copy.deepcopy(self.winners_list), bids=copy.deepcopy(self.winner_bid_list),
+            paths=[[task_id(j) for j in row if j != -1] for row in self.path_list],
+            times=[[t for t, j in zip(times, row) if j != -1]
+                   for times, row in zip(self.times_list, self.path_list)],
+            scores=[[s for s, j in zip(scores, row) if j != -1]
+                    for scores, row in zip(self.scores_list, self.path_list)])
 
     def _consensus_snapshot(self):
         """Immutable copy of every robot's winner and winning-bid lists."""
@@ -703,6 +723,16 @@ class CBBA(object):
                         if (n != i) and (time_mat_new[i][n] < time_mat[k][n]):
                             time_mat_new[i][n] = time_mat[k][n]
                     time_mat_new[i][k] = iter_idx
+
+        if self.trace is not None:
+            # State messages: (sender, receiver, delivered) for every attempted link.
+            self.trace.append(dict(
+                round=iter_idx, senders=list(senders),
+                state=[(k, i, delivery[k][i]) for k in senders
+                       for i in range(self.num_agents) if self.graph[k][i]],
+                control=getattr(self, "trace_control", []),
+                repairs=sorted(repair_links)))
+            self.trace_control = []
 
         # Copy data
         self.winners_list = copy.deepcopy(z)
