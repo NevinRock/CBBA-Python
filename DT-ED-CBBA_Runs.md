@@ -98,28 +98,36 @@ that the figure script writes all three PDFs.
 
 ## Demo clip
 
-`test/render_dt_demo.py` replays one formal mission with per-round tracing on and
-renders an MP4 for the video. It needs Matplotlib and `ffmpeg` on `PATH`. The clip
-in the video was made with
+`test/render_dt_demo.py` renders the MP4 for the video from one formal run,
+replayed with per-round tracing on. It needs Matplotlib and `ffmpeg` on `PATH`.
+The clip in the video was made with
 
 ```bash
-python test/render_dt_demo.py --size 24 --seed 7 --topology threshold --loss 0.3 --method ed dt --fps 10
-# -> dist/demo_ed_vs_dt_n24_seed7_threshold_loss30.mp4 (1920x1080, 40 s)
+python test/render_dt_demo.py --size 24 --seed 7 --topology threshold --loss 0.3 --fps 10
+# -> dist/demo_n24_seed7_threshold_loss30.mp4 (1920x1080, 52 s)
 ```
 
-Seed 7 is a headline-condition mission (24 robots, minimum connected range, 30%
-loss) where plain ED-CBBA ends inconsistent and DT-ED-CBBA ends valid. Robot 18
-fails and its three tasks are released. The two panels share the mission, the
-failure and the erasure draws. Each round shows the robots that broadcast their state message,
-delivered and lost transmissions, digest exchanges with mismatches highlighted,
-and repair requests and responses, plus a status line saying whether the
-survivors' allocation is currently consistent and valid. Rounds play at 0.8 s
-until five rounds after the last belief change of either method, then at 0.1 s.
+It tells one story, one caption at a time, so a presenter can narrate it:
 
-Pass `--method dt` (or any one method) for a single panel, and `--still ROUND` to
-write one PNG frame instead of a video (round 0 is the failure frame). The
-script stops if a replayed run differs from `results/dt_ed_cbba/formal/trials.csv`,
-including the consistency and validity shown on the last round.
+1. 24 robots share 72 tasks. Robot 18 fails and its 3 tasks are released.
+2. Plain ED-CBBA re-auctions, showing every state message delivered or lost,
+   until round 11, when no robot has anything new to send.
+3. Zoom on task 16. Robot 0 still believes robot 22 wins it; the other 22
+   survivors say robot 14. Robot 0's only neighbour, robot 22, sent that news
+   in rounds 7 and 8, and both messages were lost. Nothing resends them, so
+   robot 0 is still wrong at round 100.
+4. The same run under DT-ED-CBBA: robots 0 and 22 see their digests differ in
+   rounds 5 and 10, robot 0 sends a repair request in round 11, and robot 22's
+   repair response in round 12 fixes robot 0's belief.
+5. Round 100 side by side: plain ED-CBBA still disputes 3 tasks; under
+   DT-ED-CBBA all survivors agree from round 22.
+
+The script finds the story in the trace: a task disputed at the end of plain
+ED-CBBA by a single robot, the neighbour whose repair fixes it under DT-ED-CBBA,
+and that neighbour's lost messages after its last delivered one. Labels show each
+robot's belief at the round on screen. The script stops if a replayed run differs
+from `results/dt_ed_cbba/formal/trials.csv`, or if the run has no such story.
+`--still SECONDS` writes the frame at that time as a PNG instead of a video.
 
 Tracing is opt-in per solver (`solver.trace = []`, or `run_method(..., trace=True)`).
 It only reads solver state and draws no random numbers, so the formal results are

@@ -1,33 +1,35 @@
 #!/usr/bin/env python3
-"""Render a clip of one formal DT-ED-CBBA mission recovering from a robot failure.
+"""Render the demo clip: one formal mission where a lost message leaves plain
+ED-CBBA stuck and DT-ED-CBBA repairs it.
 
-The script replays one paired mission of the formal experiment
-(test/run_dt_ed_cbba_experiment.py) with per-round tracing switched on, and
-draws one panel per method, side by side. Every method sees the same mission,
-failed robot and erasure draws. Each frame shows:
+The clip tells one story in five scenes, with one caption at a time:
 
-  * the map: tasks (air-only, ground-only, shared), robots by type and the
-    survivors' communication links;
-  * the failure: the failed robot is crossed out and its tasks are released;
-  * each round: robots that broadcast their state message, delivered and lost
-    transmissions, digest exchanges (mismatches highlighted), and repair
-    requests and responses (DT-ED-CBBA only);
-  * a status line saying whether the survivors' allocation is currently
-    consistent (all survivors hold the same winners and bids) and valid (also
-    conflict-free and matching the robots' plans), as in the formal trials.
+  1. the team, then a robot fails and its tasks are released;
+  2. plain ED-CBBA re-auctions (every state message, delivered or lost) until
+     no robot has anything new to send;
+  3. zoom on one disputed task: one robot still holds a stale winner because
+     its neighbour's messages with the news were lost, and nothing resends them;
+  4. the same run under DT-ED-CBBA: digests differ twice, the robot sends a repair
+     request, and the neighbour's repair response fixes its belief;
+  5. both methods at the last round: plain ED-CBBA still disputed, DT-ED-CBBA agreed.
 
-Tracing only reads solver state, so the replayed runs are the formal runs. The
-script checks that each method's final round matches results/dt_ed_cbba/formal/trials.csv.
+Everything shown comes from replaying the formal run with per-round tracing on
+(test/run_dt_ed_cbba_experiment.py). The script picks the story from the trace
+(a disputed task with a single stale robot that DT-ED-CBBA repairs, the
+neighbour that repairs it, and the lost messages), and stops if a replayed run
+differs from results/dt_ed_cbba/formal/trials.csv.
 
-Example (the clip used in the video):
-    .venv/bin/python test/render_dt_demo.py --size 24 --seed 7 --loss 0.3
-Write one still frame instead of a video, for checking the layout:
-    .venv/bin/python test/render_dt_demo.py --still 12
+The clip used in the video:
+    python test/render_dt_demo.py --size 24 --seed 7 --loss 0.3
+Write the frame at a given time (seconds) as a PNG instead, to check a scene:
+    python test/render_dt_demo.py --still 30
 """
 
 import argparse
 import csv
+import math
 import sys
+from collections import Counter
 from pathlib import Path
 
 import matplotlib
@@ -41,44 +43,31 @@ import run_dt_ed_cbba_experiment as dt  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 FORMAL = ROOT / "results/dt_ed_cbba/formal/trials.csv"
-
-# The paper's method names.
-NAMES = {"standard": "Standard CBBA", "ed": "Plain ED-CBBA",
-         "refresh": "ED-CBBA with periodic rebroadcast", "dt": "DT-ED-CBBA"}
 TOPOLOGY = {"threshold": "minimum connected range", "full": "complete graph"}
+FULL_VIEW = (-4, 104, -4, 104)
 
-# Colour plus shape for everything, so nothing depends on colour alone.
-ROBOT_STYLE = {"air": dict(marker="^", color="#1f77b4"), "ground": dict(marker="s", color="#e08214")}
-TASK_MARKER = {"air_only": "^", "ground_only": "s", "shared": "D"}
-AGREED, DISPUTED, UNCLAIMED, RELEASED = "#4daf4a", "#d7301f", "white", "#ffd92f"
-DELIVERED, LOST, DIGEST, MISMATCH = "#2ca02c", "#d62728", "#9e9ac8", "#c51b8a"
-REQUEST, RESPONSE, HALO = "#17becf", "#08306b", "#fff200"
+ROBOT, FAILED, TASK, RELEASED = "#1f77b4", "#888888", "#b0b0b0", "#ffd92f"
+DELIVERED, LOST, MISMATCH, REQUEST, RESPONSE = "#2ca02c", "#d62728", "#c51b8a", "#17becf", "#08306b"
+GOOD, BAD = "#c7e9c0", "#fcbba1"
 
 
-def replay(size, seed, topology, loss, methods, rounds):
-    """Run the paired mission with tracing on; returns the mission and per-method runs."""
+# Replay and story ------------------------------------------------------------------------
+
+def replay(size, seed, topology, loss, rounds):
+    """The paired mission and the traced plain ED-CBBA and DT-ED-CBBA runs."""
     mission = dt.prepare(size, seed)
     runs = {}
-    for method in methods:
-        print(f"replaying {NAMES[method]} ...", flush=True)
+    for method in ("ed", "dt"):
+        print(f"replaying {method} ...", flush=True)
         row, solver = dt.run_method(mission, topology, loss, method, rounds, trace=True)
-        status = []
-        for entry in solver.trace:
-            try:
-                consistent, valid, _, _ = dt.allocation_status(
-                    mission, entry["winners"], entry["bids"], entry["paths"], entry["times"],
-                    entry["scores"])
-            except AssertionError:  # a plan that is not executable is not valid
-                consistent, valid = False, False
-            status.append((consistent, valid))
-        runs[method] = dict(row=row, solver=solver, trace=solver.trace, status=status)
+        runs[method] = dict(row=row, solver=solver, trace=solver.trace)
     return mission, runs
 
 
 def check_against_formal(runs, size, seed, topology, loss, rounds):
-    """The replayed rows, including the final status, must equal the formal trials."""
+    """Each replayed row, including final consistency and validity, must equal the formal one."""
     if not FORMAL.exists():
-        print(f"warning: {FORMAL} not found; final status not checked", file=sys.stderr)
+        print(f"warning: {FORMAL} not found; replay not checked", file=sys.stderr)
         return
     with FORMAL.open(newline="") as file:
         formal = {(r["size"], r["seed"], r["topology"], r["loss"], r["method"], r["rounds"]): r
@@ -86,291 +75,374 @@ def check_against_formal(runs, size, seed, topology, loss, rounds):
     for method, run in runs.items():
         key = (str(size), str(seed), topology, str(loss), method, str(rounds))
         if key not in formal:
-            print(f"note: {key} is not a formal trial; final status not checked", file=sys.stderr)
+            print(f"note: {key} is not a formal trial; replay not checked", file=sys.stderr)
             continue
-        want = formal[key]
         got = {k: "" if v is None else str(v) for k, v in run["row"].items()}
-        if got != want:
-            diff = {k: (got.get(k), want[k]) for k in want if got.get(k) != want[k]}
+        if got != formal[key]:
+            diff = {k: (got.get(k), v) for k, v in formal[key].items() if got.get(k) != v}
             raise SystemExit(f"{method}: replay differs from formal trials.csv: {diff}")
-        shown = tuple(int(x) for x in run["status"][-1])
-        if shown != (int(want["consistent"]), int(want["valid"])):
-            raise SystemExit(f"{method}: final status {shown} differs from trials.csv")
-        print(f"{NAMES[method]}: final round matches trials.csv "
-              f"(consistent={want['consistent']}, valid={want['valid']})")
+    print("replay matches trials.csv")
 
 
-def timeline(runs, rounds, fps, round_seconds, fast_seconds, intro_seconds, outro_seconds):
-    """Frame list: (phase, round) per video frame. Rounds up to a few after the last
-    belief change of any shown method play slowly; the quiet rest plays fast."""
-    busy = max(run["row"]["last_change"] for run in runs.values()) + 5
+def disputed(mission, entry):
+    """{task ID: Counter of believed winners (robot IDs, -1 = none)} for disputed tasks."""
+    live, out = mission["live"], {}
+    for j, task in enumerate(sorted(mission["task_ids"])):
+        beliefs = Counter(live[row[j]] if row[j] >= 0 else -1 for row in entry["winners"])
+        if len(beliefs) > 1:
+            out[task] = beliefs
+    return out
+
+
+def find_story(mission, runs):
+    """Pick the disputed task and the robots, rounds and messages that the clip shows."""
+    live = mission["live"]
+    local = {robot: i for i, robot in enumerate(live)}
+    column = {t: j for j, t in enumerate(sorted(mission["task_ids"]))}
+    ed, dtr = runs["ed"]["trace"], runs["dt"]["trace"]
+    final = disputed(mission, ed[-1])
+    if not final:
+        raise SystemExit("plain ED-CBBA ends consistent for this run; pick another seed")
+
+    def belief(entry, robot, task):
+        w = entry["winners"][local[robot]][column[task]]
+        return live[w] if w >= 0 else -1
+
+    def link(entry, kind, a, b):
+        return any(k == kind and ok and live[i] == a and live[j] == b
+                   for k, i, j, ok in entry["control"])
+
+    for task, beliefs in sorted(final.items()):
+        truth = beliefs.most_common(1)[0][0]
+        stale = [robot for robot in live if belief(ed[-1], robot, task) != truth]
+        if len(stale) != 1:
+            continue
+        robot = stale[0]
+        # First DT round from which the robot holds the truth for good.
+        fixed = next((e["round"] for e in dtr if all(
+            belief(x, robot, task) == truth for x in dtr[e["round"] - 1:])), None)
+        if fixed is None:
+            continue
+        repairers = [live[i] for k, i, j, ok in dtr[fixed - 1]["control"]
+                     if k == "repair" and ok and live[j] == robot]
+        if not repairers:
+            continue
+        neighbour = repairers[0]
+        # Plain ED-CBBA: the neighbour's state messages to the robot that carried the
+        # truth (a message holds the sender's beliefs at the end of the previous round)
+        # and were lost after the last one that got through.
+        sent = [(e["round"], ok) for e in ed for k, i, ok in e["state"]
+                if live[k] == neighbour and live[i] == robot]
+        last_ok = max((r for r, ok in sent if ok), default=0)
+        lost = [r for r, ok in sent if r > max(last_ok, 1) and not ok
+                and belief(ed[r - 2], neighbour, task) == truth]
+        mismatches = [e["round"] for e in dtr[:fixed]
+                      if link(e, "mismatch", neighbour, robot) or link(e, "mismatch", robot, neighbour)]
+        requests = [e["round"] for e in dtr[:fixed] if link(e, "request", robot, neighbour)]
+        if not lost or len(mismatches) < 2 or not requests:
+            continue
+        last_change = runs["ed"]["row"]["last_change"]
+        quiet = next(e["round"] for e in ed if e["round"] > last_change and not e["senders"])
+        return dict(task=task, truth=truth, stale=robot, wrong=belief(ed[-1], robot, task),
+                    neighbour=neighbour, lost=lost, mismatches=mismatches[-2:],
+                    request=requests[-1], fixed=fixed, quiet=quiet,
+                    degree=sum(runs["ed"]["solver"].graph[local[robot]]),
+                    dt_settled=runs["dt"]["row"]["last_change"])
+    raise SystemExit("no disputed task with a single stale robot that DT-ED-CBBA repairs; "
+                     "pick another seed")
+
+
+def focus_view(m, s):
+    """Square axis limits around the stale robot, its neighbour, both winners and the task."""
+    pos = {a.agent_id: (a.x, a.y) for a in m["agents"]}
+    task = next(t for t in m["tasks"] if t.task_id == s["task"])
+    points = [pos[s["stale"]], pos[s["neighbour"]], pos[s["truth"]], pos[s["wrong"]],
+              (task.x, task.y)]
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+    half = max(max(xs) - min(xs), max(ys) - min(ys)) / 2 + 14
+    return (cx - half, cx + half, cy - half, cy + half)
+
+
+# Scenes ---------------------------------------------------------------------------------
+
+def scenes(m, s, rounds, fps):
+    """The frame list. Each frame is a dict describing what to draw; a frame equal to the
+    previous one reuses its image. Hold times are in seconds."""
     frames = []
+    failed = m["failed"]
+    zoom = focus_view(m, s)
 
-    def hold(item, seconds):
-        frames.extend([item] * max(1, round(seconds * fps)))
+    def hold(seconds, **frame):
+        frame.setdefault("view", FULL_VIEW)
+        n = max(1, round(seconds * fps))
+        for k in range(n):
+            f = dict(frame)
+            if "flash" in f:  # released tasks pulse twice a second
+                f["flash"] = (2 * k // fps) % 2 == 0
+            frames.append(f)
 
-    hold(("initial", 0), intro_seconds)
-    hold(("failure", 0), intro_seconds)
-    for r in range(1, rounds + 1):
-        hold(("round", r), round_seconds if r <= busy else fast_seconds)
-    hold(("final", rounds), outro_seconds)
-    return frames, busy
+    # 1. The team and the failure.
+    hold(2.5, scene="map", title=f"{m['size']} robots share {len(m['task_ids'])} tasks",
+         caption="Each robot holds a belief of who wins every task")
+    hold(4.5, scene="failure", flash=True, title=f"Robot {failed} fails",
+         caption=f"Its {len(m['initial_paths'][failed])} tasks are released. The survivors "
+                 f"re-auction over a radio that loses 30% of messages")
+
+    # 2. Plain ED-CBBA re-auctions until it goes quiet.
+    for r in range(1, s["quiet"]):
+        hold(0.7, scene="round", method="ed", round=r, title=f"Plain ED-CBBA, round {r}",
+             caption="A robot sends its state message only when its beliefs change",
+             legend=("delivered", "lost"))
+    hold(2.5, scene="round", method="ed", round=s["quiet"],
+         title=f"Plain ED-CBBA, round {s['quiet']}",
+         caption="No robot has anything new to send, so plain ED-CBBA goes quiet")
+
+    # 3. Zoom on the stale belief and the messages that never arrived.
+    ed_title = f"Plain ED-CBBA, round {s['quiet']}"
+    steps = round(1.2 * fps)
+    for k in range(1, steps + 1):
+        a = 0.5 - 0.5 * math.cos(math.pi * k / steps)  # ease in and out
+        frames.append(dict(scene="focus", method="ed", stage="wrong", round=s["quiet"],
+                           title=ed_title,
+                           caption="But not everyone agrees",
+                           view=tuple(f + a * (z - f) for f, z in zip(FULL_VIEW, zoom))))
+    hold(4, scene="focus", method="ed", view=zoom, stage="wrong", round=s["quiet"],
+         title=ed_title,
+         caption=f"Robot {s['stale']} still thinks robot {s['wrong']} wins task {s['task']}. "
+                 f"Everyone else says robot {s['truth']}")
+    who = f"Its only neighbour, robot {s['neighbour']}," if s["degree"] == 1 else \
+        f"Its neighbour robot {s['neighbour']}"
+    for i, r in enumerate(s["lost"]):
+        caption = (f"{who} sent the news in round {r}. Lost" if i == 0 else
+                   f"Robot {s['neighbour']} sent it again in round {r}. Lost again")
+        hold(2.5, scene="focus", method="ed", view=zoom, stage="lost", round=r,
+             title=f"Plain ED-CBBA, round {r}", caption=caption, legend=("lost",))
+    hold(4, scene="focus", method="ed", view=zoom, stage="stuck", round=rounds,
+         title=f"Plain ED-CBBA, round {rounds}",
+         caption=f"Nothing is ever resent, so robot {s['stale']} stays wrong to the last round")
+
+    # 4. The same run under DT-ED-CBBA.
+    hold(3.5, scene="focus", method="dt", view=zoom, stage="intro", round=s["mismatches"][0],
+         title="The same run with DT-ED-CBBA",
+         caption="Same mission, same losses. Every 5 rounds each robot also "
+                 "broadcasts a digest, a hash of its beliefs")
+    for i, r in enumerate(s["mismatches"]):
+        hold(2.5, scene="focus", method="dt", view=zoom, stage="mismatch", round=r,
+             title=f"DT-ED-CBBA, round {r}",
+             caption=f"Robots {s['stale']} and {s['neighbour']} see that their digests differ"
+                     + (" again" if i else ""), legend=("mismatch",))
+    hold(2.5, scene="focus", method="dt", view=zoom, stage="request", round=s["request"],
+         title=f"DT-ED-CBBA, round {s['request']}",
+         caption=f"After two mismatches, robot {s['stale']} asks robot {s['neighbour']} "
+                 f"for its state message", legend=("request",))
+    hold(4, scene="focus", method="dt", view=zoom, stage="fixed", round=s["fixed"],
+         title=f"DT-ED-CBBA, round {s['fixed']}",
+         caption=f"Robot {s['neighbour']} replies to robot {s['stale']} alone. "
+                 f"Robot {s['stale']} now agrees", legend=("response",))
+
+    # 5. Both methods at the last round.
+    hold(6, scene="result", title=f"Round {rounds}, the end of the run",
+         caption="Same mission, failure and losses. The methods differ only in when robots send")
+    return frames
+
+
+# Drawing --------------------------------------------------------------------------------
+
+LEGEND = {
+    "delivered": Line2D([], [], color=DELIVERED, lw=3, label="state message delivered"),
+    "lost": Line2D([], [], color=LOST, lw=3, ls="--", marker="x", markersize=14,
+                   markeredgewidth=3, label="message lost"),
+    "mismatch": Line2D([], [], color=MISMATCH, lw=4, ls="-.", marker="*", markersize=20,
+                       label="digests differ"),
+    "request": Line2D([], [], color=REQUEST, lw=4, marker=">", markersize=14,
+                      label="repair request"),
+    "response": Line2D([], [], color=RESPONSE, lw=5, marker=">", markersize=14,
+                       label="repair response (its state message)"),
+}
 
 
 class Renderer:
-    def __init__(self, mission, runs, topology, loss, rounds, busy):
-        self.m, self.runs, self.loss, self.rounds, self.busy = mission, runs, loss, rounds, busy
-        self.topology = topology
-        config = mission["config"]
-        self.agent_types, self.task_types = config["AGENT_TYPES"], config["TASK_TYPES"]
+    def __init__(self, mission, runs, story, topology, loss):
+        self.m, self.runs, self.s = mission, runs, story
         self.pos = {a.agent_id: (a.x, a.y) for a in mission["agents"]}
         self.task_pos = {t.task_id: (t.x, t.y) for t in mission["tasks"]}
-        self.task_kind = {t.task_id: self.task_types[t.task_type] for t in mission["tasks"]}
-        self.robot_kind = {a.agent_id: self.agent_types[a.agent_type] for a in mission["agents"]}
         self.live = mission["live"]
-        self.sorted_tasks = sorted(mission["task_ids"])
+        self.graph = runs["ed"]["solver"].graph
         self.released = set(mission["initial_paths"].get(mission["failed"], []))
-        self.side = float(config["EXPERIMENT"]["MAP_SIZE_M"])
-        # Cumulative counters per method, per round (index r = after round r).
-        self.totals = {method: self.cumulative(run["trace"]) for method, run in runs.items()}
-
-        n = len(runs)
+        self.final = {k: disputed(mission, runs[k]["trace"][-1]) for k in runs}
         self.fig = plt.figure(figsize=(19.2, 10.8), dpi=100)
-        width = 0.43 if n > 1 else 0.6
-        lefts = [0.045, 0.53] if n > 1 else [0.04]
-        self.axes = [self.fig.add_axes([left, 0.245, width, 0.6]) for left in lefts[:n]]
-        self.title = self.fig.text(0.5, 0.98, "", ha="center", va="top", fontsize=26,
+        self.main = self.fig.add_axes([0.25, 0.14, 0.5, 0.72])
+        self.pair = [self.fig.add_axes([0.07, 0.14, 0.38, 0.64]),
+                     self.fig.add_axes([0.55, 0.14, 0.38, 0.64])]
+        self.title = self.fig.text(0.5, 0.975, "", ha="center", va="top", fontsize=34,
                                    weight="bold")
-        self.caption = self.fig.text(0.5, 0.93, "", ha="center", va="top", fontsize=19)
-        self.status = [self.fig.text(ax.get_position().x0 + ax.get_position().width / 2, 0.228,
-                                     "", ha="center", va="top", fontsize=17, linespacing=1.5)
-                       for ax in self.axes]
-        if n == 1:
-            self.fig.legend(handles=self.legend_handles(), loc="center left",
-                            bbox_to_anchor=(0.66, 0.54), fontsize=15, frameon=False)
-        else:
-            self.fig.legend(handles=self.legend_handles(), loc="lower center", ncol=6,
-                            bbox_to_anchor=(0.5, 0.0), fontsize=14, frameon=False,
-                            columnspacing=1.4)
-        self.last_key = None
+        self.caption = self.fig.text(0.5, 0.07, "", ha="center", va="center", fontsize=27,
+                                     bbox=dict(boxstyle="round,pad=0.5", fc="#f2f2f2", ec="none"))
+        self.fig.text(0.99, 0.008, f"Formal run: {mission['size']} robots, {TOPOLOGY[topology]}, "
+                      f"{loss:.0%} loss, seed {mission['seed']}", ha="right", va="bottom",
+                      fontsize=14, color="#666666")
+        self.legend = None
+        self.last = None
 
-    @staticmethod
-    def cumulative(trace):
-        keys = ("sent", "lost", "digests", "mismatches", "requests", "repairs")
-        total = dict.fromkeys(keys, 0)
-        out = [dict(total)]
-        for entry in trace:
-            total["sent"] += len(entry["senders"])
-            total["lost"] += sum(not ok for *_, ok in entry["state"])
-            total["lost"] += sum(not ok for kind, *_, ok in entry["control"] if kind != "mismatch")
-            total["digests"] += sum(1 for kind, *_ in entry["control"] if kind == "digest")
-            total["mismatches"] += sum(1 for kind, *_ in entry["control"] if kind == "mismatch")
-            total["requests"] += sum(1 for kind, *_ in entry["control"] if kind == "request")
-            total["repairs"] += sum(ok for kind, *_, ok in entry["control"] if kind == "repair")
-            out.append(dict(total))
-        return out
+    # Primitives ------------------------------------------------------------------------
 
-    def legend_handles(self):
-        def mark(marker, face, label, edge="black", size=13):
-            return Line2D([], [], ls="none", marker=marker, markerfacecolor=face,
-                          markeredgecolor=edge, markersize=size, label=label)
+    def line(self, ax, a, b, **style):
+        ax.plot([a[0], b[0]], [a[1], b[1]], solid_capstyle="round", **style)
 
-        def line(color, label, ls="-", lw=3, marker=None):
-            return Line2D([], [], color=color, ls=ls, lw=lw, marker=marker, markersize=12,
-                          label=label)
-        return [
-            mark("^", ROBOT_STYLE["air"]["color"], "air robot", size=16),
-            mark("s", ROBOT_STYLE["ground"]["color"], "ground robot", size=15),
-            mark("X", "black", "failed robot", edge="white", size=18),
-            mark("o", HALO, "sent state message", edge=HALO, size=18),
-            mark("^", "white", "air-only task", size=11),
-            mark("s", "white", "ground-only task", size=10),
-            mark("D", "white", "shared task", size=10),
-            mark("D", AGREED, "task: survivors agree", size=10),
-            mark("D", DISPUTED, "task: survivors disagree", edge=DISPUTED, size=13),
-            mark("D", RELEASED, "task released by failure", size=12),
-            line("#bbbbbb", "radio link", lw=1.5),
-            line(DELIVERED, "state message delivered"),
-            line(LOST, "transmission lost", ls="--", marker="x"),
-            line(DIGEST, "digest, matched", ls=":", lw=2.5),
-            line(MISMATCH, "digest mismatch", ls="-.", lw=3.5, marker="*"),
-            line(REQUEST, "repair request", lw=3, marker=">"),
-            line(RESPONSE, "repair response", lw=4.5, marker=">"),
-        ]
+    def arrow(self, ax, a, b, color, lw):
+        ax.annotate("", xy=self.pos[b], xytext=self.pos[a], zorder=11,
+                    arrowprops=dict(arrowstyle="-|>", color=color, lw=lw, mutation_scale=40,
+                                    shrinkA=24, shrinkB=24))
 
-    # Drawing helpers -------------------------------------------------------------------
+    def lost_link(self, ax, a, b, lw=3, size=16):
+        """Dashed red line with a cross nearer the intended receiver."""
+        pa, pb = self.pos[a], self.pos[b]
+        self.line(ax, pa, pb, color=LOST, lw=lw, ls="--", zorder=5)
+        ax.plot([pa[0] + 0.65 * (pb[0] - pa[0])], [pa[1] + 0.65 * (pb[1] - pa[1])], ls="none",
+                marker="x", color=LOST, markersize=size, markeredgewidth=lw + 1, zorder=6)
 
-    def link(self, ax, a, b, **style):
-        (x0, y0), (x1, y1) = self.pos[a], self.pos[b]
-        ax.plot([x0, x1], [y0, y1], solid_capstyle="round", **style)
-
-    def mark_along(self, ax, a, b, frac, **style):
-        (x0, y0), (x1, y1) = self.pos[a], self.pos[b]
-        ax.plot([x0 + frac * (x1 - x0)], [y0 + frac * (y1 - y0)], ls="none", **style)
-
-    def arrow(self, ax, a, b, color, lw, zorder):
-        ax.annotate("", xy=self.pos[b], xytext=self.pos[a], zorder=zorder,
-                    arrowprops=dict(arrowstyle="-|>", color=color, lw=lw, mutation_scale=28,
-                                    shrinkA=11, shrinkB=11))
-
-    def draw_base(self, ax, method):
-        ax.set_xlim(-4, self.side + 4)
-        ax.set_ylim(-4, self.side + 4)
+    def base(self, ax, view, keep=None, failed=True):
+        """Radio links, tasks and robots. With keep=(robots, tasks), everything else fades."""
+        ax.clear()
+        ax.set_xlim(view[0], view[1])
+        ax.set_ylim(view[2], view[3])
         ax.set_aspect("equal")
         ax.set_xticks([])
         ax.set_yticks([])
-        ax.set_title(NAMES[method], fontsize=24, weight="bold", pad=10)
-        graph = self.runs[method]["solver"].graph
+        for spine in ax.spines.values():
+            spine.set_color("#cccccc")
+        robots, tasks = keep or (None, None)
+        fade = lambda on: 1.0 if on else 0.15  # noqa: E731
         for i, a in enumerate(self.live):
             for j in range(i + 1, len(self.live)):
-                if graph[i][j]:
-                    self.link(ax, a, self.live[j], color="#bbbbbb", lw=1.5, zorder=1)
-
-    def draw_tasks(self, ax, fill, owner_lines):
-        for robot, task in owner_lines:
-            (x0, y0), (x1, y1) = self.pos[robot], self.task_pos[task]
-            ax.plot([x0, x1], [y0, y1], color="#777777", lw=0.8, alpha=0.6, zorder=2)
+                if self.graph[i][j]:
+                    b = self.live[j]
+                    self.line(ax, self.pos[a], self.pos[b], color="#cfcfcf", lw=1.5, zorder=1,
+                              alpha=fade(robots is None or {a, b} <= robots))
         for task, (x, y) in self.task_pos.items():
-            face = fill.get(task, UNCLAIMED)
-            disputed = face == DISPUTED
-            ax.plot([x], [y], ls="none", marker=TASK_MARKER[self.task_kind[task]],
-                    markersize=14 if disputed or face == RELEASED else 10,
-                    markerfacecolor=face, markeredgecolor=DISPUTED if disputed else "black",
-                    markeredgewidth=2.5 if disputed else 1, zorder=3)
-
-    def draw_robots(self, ax, senders=(), failed_visible=True):
-        for robot in senders:
-            ax.plot(*self.pos[robot], ls="none", marker="o", markersize=30,
-                    markerfacecolor=HALO, markeredgecolor=HALO, alpha=0.9, zorder=4)
+            ax.plot([x], [y], ls="none", marker="D", markersize=9, markerfacecolor=TASK,
+                    markeredgecolor="#777777", zorder=2, alpha=fade(tasks is None or task in tasks))
         for robot, (x, y) in self.pos.items():
-            style = ROBOT_STYLE[self.robot_kind[robot]]
-            failed = robot == self.m["failed"]
-            if failed and not failed_visible:
-                continue
-            ax.plot([x], [y], ls="none", marker=style["marker"], markersize=18,
-                    markerfacecolor="#aaaaaa" if failed else style["color"],
-                    markeredgecolor="black", markeredgewidth=1.5, zorder=8)
-            if failed and failed_visible == "crossed":
-                ax.plot([x], [y], ls="none", marker="X", markersize=30, markerfacecolor="black",
-                        markeredgecolor="white", markeredgewidth=2, zorder=9)
-                ax.annotate(f"robot {robot} failed", (x, y), xytext=(0, 26),
-                            textcoords="offset points", ha="center", fontsize=16,
-                            weight="bold", zorder=10,
-                            bbox=dict(boxstyle="round", fc="white", ec="black"))
+            dead = failed and robot == self.m["failed"]
+            alpha = fade(robots is None or robot in robots)
+            ax.plot([x], [y], ls="none", marker="o", markersize=20, zorder=8, alpha=alpha,
+                    markerfacecolor=FAILED if dead else ROBOT, markeredgecolor="white",
+                    markeredgewidth=2)
+            if dead:
+                ax.plot([x], [y], ls="none", marker="X", markersize=34, markerfacecolor="black",
+                        markeredgecolor="white", markeredgewidth=2, zorder=9, alpha=alpha)
 
-    def draw_messages(self, ax, entry):
+    def label(self, ax, xy, text, offset=(0, 28), fc="white", ec="#444444"):
+        ax.annotate(text, xy, xytext=offset, textcoords="offset points", ha="center",
+                    va="center", fontsize=20, weight="bold", zorder=10,
+                    bbox=dict(boxstyle="round,pad=0.3", fc=fc, ec=ec))
+
+    def set_legend(self, keys):
+        if self.legend is not None:
+            self.legend.remove()
+            self.legend = None
+        if keys:
+            self.legend = self.fig.legend(handles=[LEGEND[k] for k in keys], loc="upper center",
+                                          bbox_to_anchor=(0.5, 0.91), ncol=len(keys),
+                                          fontsize=20, frameon=False)
+
+    # Scenes ----------------------------------------------------------------------------
+
+    def draw(self, frame):
+        if frame == self.last:
+            return
+        self.last = frame
+        self.title.set_text(frame["title"])
+        self.caption.set_text(frame["caption"])
+        self.set_legend(frame.get("legend"))
+        result = frame["scene"] == "result"
+        self.main.set_visible(not result)
+        for ax in self.pair:
+            ax.set_visible(result)
+        getattr(self, "draw_" + frame["scene"])(frame)
+
+    def draw_map(self, frame):
+        self.base(self.main, frame["view"], failed=False)
+
+    def draw_failure(self, frame):
+        self.base(self.main, frame["view"])
+        for task in self.released:
+            self.main.plot(*self.task_pos[task], ls="none", marker="D",
+                           markersize=22 if frame["flash"] else 16, markerfacecolor=RELEASED,
+                           markeredgecolor="black", markeredgewidth=2, zorder=6)
+        self.label(self.main, self.pos[self.m["failed"]], f"robot {self.m['failed']}",
+                   offset=(0, 36))
+
+    def draw_round(self, frame):
+        self.base(self.main, frame["view"])
+        entry = self.runs[frame["method"]]["trace"][frame["round"] - 1]
         for k, i, ok in entry["state"]:
-            a, b = self.live[k], self.live[i]
             if ok:
-                self.link(ax, a, b, color=DELIVERED, lw=3, zorder=5)
-        for kind, k, i, ok in entry["control"]:
-            a, b = self.live[k], self.live[i]
-            if kind == "digest" and ok:
-                self.link(ax, a, b, color=DIGEST, lw=2.5, ls=":", zorder=5)
-        # Lost digests are drawn lighter than lost state messages and repairs, which
-        # carry the beliefs; otherwise digest rounds drown the map in red.
-        lost = [(k, i, 2.5, 12) for k, i, ok in entry["state"] if not ok] + \
-               [(k, i, 1.2, 8) for kind, k, i, ok in entry["control"]
-                if kind == "digest" and not ok] + \
-               [(k, i, 2.5, 12) for kind, k, i, ok in entry["control"]
-                if kind in ("request", "repair") and not ok]
-        for k, i, lw, size in lost:
-            a, b = self.live[k], self.live[i]
-            self.link(ax, a, b, color=LOST, lw=lw, ls="--", zorder=6)
-            # The cross sits nearer the intended receiver, so direction is visible.
-            self.mark_along(ax, a, b, 0.65, marker="x", color=LOST, markersize=size,
-                            markeredgewidth=lw + 0.5, zorder=7)
-        for kind, k, i, ok in entry["control"]:
-            a, b = self.live[k], self.live[i]
-            if kind == "mismatch":
-                self.link(ax, a, b, color=MISMATCH, lw=4, ls="-.", zorder=6)
-                self.mark_along(ax, a, b, 0.5, marker="*", markersize=24, color=MISMATCH,
-                                markeredgecolor="black", zorder=7)
-            elif kind == "request" and ok:
-                self.arrow(ax, a, b, REQUEST, 3, zorder=7)
-            elif kind == "repair" and ok:
-                self.arrow(ax, a, b, RESPONSE, 4.5, zorder=7)
+                self.line(self.main, self.pos[self.live[k]], self.pos[self.live[i]],
+                          color=DELIVERED, lw=3, zorder=4)
+        for k, i, ok in entry["state"]:
+            if not ok:
+                self.lost_link(self.main, self.live[k], self.live[i], lw=2.5, size=12)
 
-    def belief_fill(self, entry):
-        """Task fill: agreed (all survivors name the same winner), disputed or unclaimed;
-        plus thin lines from each agreed winner to its task."""
-        fill, lines = {}, []
-        winners = entry["winners"]
-        for j, task in enumerate(self.sorted_tasks):
-            column = {row[j] for row in winners}
-            if len(column) > 1:
-                fill[task] = DISPUTED
-            elif column != {-1}:
-                fill[task] = AGREED
-                lines.append((self.live[next(iter(column))], task))
-        return fill, lines
+    def draw_focus(self, frame):
+        s, stage, ax = self.s, frame["stage"], self.main
+        self.base(ax, frame["view"], keep=({s["stale"], s["neighbour"], s["truth"], s["wrong"]},
+                                           {s["task"]}))
+        task_xy = self.task_pos[s["task"]]
+        ax.plot(*task_xy, ls="none", marker="D", markersize=24, markerfacecolor="white",
+                markeredgecolor="black", markeredgewidth=2.5, zorder=6)
+        self.label(ax, task_xy, f"task {s['task']}", offset=(0, 32))
+        for robot in {s["neighbour"], s["truth"], s["wrong"]} - {s["stale"]}:
+            self.label(ax, self.pos[robot], f"robot {robot}", offset=(82, 0))
+        # The robot's belief at the end of the round on screen, from the trace. It is
+        # marked wrong when it differs from what most survivors believe in that round.
+        beliefs = self.beliefs(self.runs[frame["method"]]["trace"][frame["round"] - 1], s["task"])
+        winner = beliefs[s["stale"]]
+        agrees = winner == Counter(beliefs.values()).most_common(1)[0][0]
+        self.label(ax, self.pos[s["stale"]],
+                   f"robot {s['stale']} thinks: task {s['task']} → "
+                   + (f"robot {winner} " if winner >= 0 else "nobody ") + ("✔" if agrees else "✖"),
+                   offset=(0, 36), fc=GOOD if agrees else BAD, ec=DELIVERED if agrees else LOST)
+        fixed = stage == "fixed"
+        if stage == "lost":
+            self.lost_link(ax, s["neighbour"], s["stale"], lw=4, size=28)
+        elif stage == "stuck":
+            ax.annotate("STUCK", self.pos[s["stale"]], xytext=(0, -44), textcoords="offset points",
+                        ha="center", va="center", fontsize=28, weight="bold", color=LOST,
+                        zorder=10)
+        elif stage == "mismatch":
+            a, b = self.pos[s["stale"]], self.pos[s["neighbour"]]
+            self.line(ax, a, b, color=MISMATCH, lw=5, ls="-.", zorder=5)
+            ax.plot([(a[0] + b[0]) / 2], [(a[1] + b[1]) / 2], ls="none", marker="*",
+                    markersize=40, markerfacecolor=MISMATCH, markeredgecolor="black", zorder=6)
+        elif stage == "request":
+            self.arrow(ax, s["stale"], s["neighbour"], REQUEST, 5)
+        elif fixed:
+            self.arrow(ax, s["neighbour"], s["stale"], RESPONSE, 7)
 
-    # Frames ----------------------------------------------------------------------------
+    def beliefs(self, entry, task):
+        """{robot ID: believed winner (robot ID, -1 = none)} for one task."""
+        j = sorted(self.m["task_ids"]).index(task)
+        return {robot: self.live[row[j]] if row[j] >= 0 else -1
+                for robot, row in zip(self.live, entry["winners"])}
 
-    def draw(self, item):
-        if item == self.last_key:
-            return  # identical frame; the canvas already shows it
-        self.last_key = item
-        phase, r = item
-        size, seed = self.m["size"], self.m["seed"]
-        condition = (f"{size} robots, {TOPOLOGY[self.topology]}, "
-                     f"{self.loss:.0%} packet loss, seed {seed}")
-        n_released = len(self.released)
-        if phase == "initial":
-            self.title.set_text("Before the failure: initial allocation")
-            self.caption.set_text(condition)
-        elif phase == "failure":
-            self.title.set_text(f"Robot {self.m['failed']} fails: its {n_released} tasks "
-                                f"are released")
-            self.caption.set_text("Survivors re-auction all tasks, with the same mission, "
-                                  "failure and lost packets for every method")
-        else:
-            fast = r > self.busy and phase == "round"
-            self.title.set_text(f"Round {r} / {self.rounds}" + ("   (fast-forward)" if fast else "")
-                                + ("   final" if phase == "final" else ""))
-            self.caption.set_text(condition)
-        initial_lines = [(robot, task) for robot, path in self.m["initial_paths"].items()
-                         for task in path]
-        for ax, text, (method, run) in zip(self.axes, self.status, self.runs.items()):
-            ax.clear()
-            self.draw_base(ax, method)
-            if phase == "initial":
-                self.draw_tasks(ax, {t: AGREED for _, t in initial_lines}, initial_lines)
-                self.draw_robots(ax)
-                text.set_text("All robots agree on the initial allocation")
-                text.set_bbox(dict(boxstyle="round", fc="#eeeeee", ec="none"))
-                continue
-            if phase == "failure":
-                fill = {t: (RELEASED if t in self.released else AGREED) for _, t in initial_lines}
-                kept = [(robot, t) for robot, t in initial_lines if t not in self.released]
-                self.draw_tasks(ax, fill, kept)
-                self.draw_robots(ax, failed_visible="crossed")
-                text.set_text(f"{n_released} tasks need a new owner")
-                text.set_bbox(dict(boxstyle="round", fc="#eeeeee", ec="none"))
-                continue
-            entry = run["trace"][r - 1]
-            fill, lines = self.belief_fill(entry)
-            self.draw_tasks(ax, fill, lines)
-            if phase == "round":
-                self.draw_messages(ax, entry)
-            self.draw_robots(ax, [self.live[k] for k in entry["senders"]] if phase == "round"
-                             else (), failed_visible="crossed")
-            consistent, valid = run["status"][r - 1]
-            disputed = sum(1 for f in fill.values() if f == DISPUTED)
-            if consistent and valid:
-                verdict, colour = "✔ allocation VALID and CONSISTENT", "#c7e9c0"
-            elif consistent:
-                verdict, colour = "✖ allocation consistent but NOT VALID", "#fdd0a2"
+    def draw_result(self, frame):
+        names = {"ed": "Plain ED-CBBA", "dt": "DT-ED-CBBA"}
+        for ax, method in zip(self.pair, ("ed", "dt")):
+            self.base(ax, FULL_VIEW)
+            bad = self.final[method]
+            for task in bad:
+                ax.plot(*self.task_pos[task], ls="none", marker="D", markersize=24,
+                        markerfacecolor=LOST, markeredgecolor="black", markeredgewidth=2,
+                        zorder=6)
+            if bad:
+                verdict, colour = f"{len(bad)} task{'s' * (len(bad) != 1)} still disputed", BAD
             else:
-                verdict, colour = (f"✖ INCONSISTENT: survivors disagree on {disputed} "
-                                   f"task{'s' * (disputed != 1)}"), "#fcbba1"
-            t = self.totals[method][r]
-            counts = f"state messages sent {t['sent']}, transmissions lost {t['lost']}"
-            if method == "dt":
-                counts += (f"\ndigests {t['digests']}, mismatches {t['mismatches']}, "
-                           f"repair requests {t['requests']}, repairs delivered {t['repairs']}")
-            text.set_text(f"{verdict}\n{counts}")
-            text.set_bbox(dict(boxstyle="round", fc=colour, ec="none"))
+                verdict, colour = f"all survivors agree (from round {self.s['dt_settled']})", GOOD
+            ax.set_title(names[method], fontsize=28, weight="bold", pad=56)
+            ax.text(0.5, 1.025, verdict, transform=ax.transAxes, ha="center", va="bottom",
+                    fontsize=22, bbox=dict(boxstyle="round,pad=0.3", fc=colour, ec="none"))
 
 
 def main(argv=None):
@@ -381,42 +453,31 @@ def main(argv=None):
     parser.add_argument("--topology", choices=["threshold", "full"], default="threshold",
                         help="threshold = minimum connected range (default)")
     parser.add_argument("--loss", type=float, default=0.3, help="packet loss rate (default 0.3)")
-    parser.add_argument("--method", nargs="+", choices=list(NAMES), default=["ed", "dt"],
-                        help="one method for a single clip, or two side by side (default: ed dt)")
     parser.add_argument("--rounds", type=int, default=100, help="round budget (formal: 100)")
     parser.add_argument("--fps", type=int, default=10)
-    parser.add_argument("--round-seconds", type=float, default=0.8,
-                        help="screen time per round while beliefs are still changing")
-    parser.add_argument("--fast-seconds", type=float, default=0.1,
-                        help="screen time per round once every shown method is quiet")
-    parser.add_argument("--intro-seconds", type=float, default=3.5,
-                        help="hold for the initial allocation and for the failure")
-    parser.add_argument("--outro-seconds", type=float, default=4.0, help="hold on the final round")
     parser.add_argument("--out", type=Path, default=None,
-                        help="output MP4 (default dist/demo_<methods>_n<size>_seed<seed>_loss<pct>.mp4)")
-    parser.add_argument("--still", type=int, default=None, metavar="ROUND",
-                        help="write a PNG of this round (0 = failure frame) instead of a video")
+                        help="output file (default dist/demo_n<size>_seed<seed>_<topology>_loss<pct>.mp4)")
+    parser.add_argument("--still", type=float, default=None, metavar="SECONDS",
+                        help="write the frame at this time as a PNG instead of a video")
     args = parser.parse_args(argv)
-    if len(args.method) > 2:
-        parser.error("--method takes one or two methods")
 
-    tag = (f"{'_vs_'.join(args.method)}_n{args.size}_seed{args.seed}_{args.topology}"
-           f"_loss{round(args.loss * 100)}")
+    tag = f"n{args.size}_seed{args.seed}_{args.topology}_loss{round(args.loss * 100)}"
     out = args.out or ROOT / "dist" / f"demo_{tag}.{'png' if args.still is not None else 'mp4'}"
     if args.still is None and not animation.writers.is_available("ffmpeg"):
         raise SystemExit("ffmpeg was not found on PATH. Install it (e.g. `sudo apt install "
                          "ffmpeg`, `brew install ffmpeg` or `conda install ffmpeg`) and retry.")
 
-    mission, runs = replay(args.size, args.seed, args.topology, args.loss, args.method, args.rounds)
+    mission, runs = replay(args.size, args.seed, args.topology, args.loss, args.rounds)
     check_against_formal(runs, args.size, args.seed, args.topology, args.loss, args.rounds)
-    frames, busy = timeline(runs, args.rounds, args.fps, args.round_seconds, args.fast_seconds,
-                            args.intro_seconds, args.outro_seconds)
-    renderer = Renderer(mission, runs, args.topology, args.loss, args.rounds, busy)
+    story = find_story(mission, runs)
+    print("story:", story)
+    frames = scenes(mission, story, args.rounds, args.fps)
+    renderer = Renderer(mission, runs, story, args.topology, args.loss)
     out.parent.mkdir(parents=True, exist_ok=True)
     if args.still is not None:
-        renderer.draw(("failure", 0) if args.still == 0 else ("round", args.still))
+        renderer.draw(frames[min(len(frames) - 1, round(args.still * args.fps))])
         renderer.fig.savefig(out)
-        print(f"wrote {out}")
+        print(f"wrote {out} ({len(frames) / args.fps:.1f} s clip)")
         return 0
 
     print(f"rendering {len(frames)} frames ({len(frames) / args.fps:.1f} s at {args.fps} fps)",

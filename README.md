@@ -38,8 +38,8 @@ the communication policy.
   using paired seeds across four methods, three team sizes, two topologies and
   six loss rates.
 - [Demo clip](DT-ED-CBBA_Runs.md#demo-clip): `python test/render_dt_demo.py --size 24 --seed 7 --loss 0.3`
-  renders plain ED-CBBA and DT-ED-CBBA side by side recovering from a robot
-  failure under 30% packet loss (needs `ffmpeg`).
+  renders one formal run after a robot failure under 30% packet loss, where a
+  lost message leaves plain ED-CBBA stuck and DT-ED-CBBA repairs it (needs `ffmpeg`).
 
 At 30% loss with 24 robots on a barely connected graph, targeted repair
 produced 49/50 valid allocations, compared with 17/50 for plain ED-CBBA and
