@@ -20,6 +20,7 @@ class RepairCBBA(CBBA):
         self.control = Counter()
         self.revision = []
         self.previous_digest = []
+        self.trace_control = []  # control events of the current round, if tracing
         return super().solve(*args, **kwargs)
 
     def digest(self, winners, bids):
@@ -46,6 +47,8 @@ class RepairCBBA(CBBA):
             self.control[kind + "_attempts"] += 1
             received = draws[kind, i, j] >= self.packet_loss_probability
             self.control[kind + "_delivered"] += int(received)
+            if self.trace is not None:
+                self.trace_control.append((kind, i, j, received))
             return received
 
         due_responses, self.responses = self.responses, {}
@@ -73,6 +76,9 @@ class RepairCBBA(CBBA):
                     self.mismatch[pair] = 0
                     continue
                 self.mismatch[pair] += 1
+                if self.trace is not None:
+                    # Receiver saw a digest that differs from its own.
+                    self.trace_control.append(("mismatch", sender, receiver, True))
                 if self.mismatch[pair] >= self.threshold and pair not in self.pending:
                     self.pending[pair] = (round_no, round_no + 1, 0)
         return repairs

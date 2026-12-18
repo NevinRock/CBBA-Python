@@ -60,7 +60,7 @@ Use fresh output directories. The runner writes mission inputs and trial rows as
 
 The solver keeps the existing draw stream for ordinary state messages and draws control deliveries independently by class and directed link. If ordinary and repair state both arrive from one sender in a round, consensus applies their identical round-start snapshot once and the ledger charges both transmissions. Only an ordinary broadcast updates the ordinary ED send history. Byte counts use the proposal's application-layer sizing model. The transport is an in-process simulation with one episode per solve and no delayed packet delivery or replay.
 
-Current exports cover final consistency, path ownership and bid agreement, schedule validation, coverage, score, communication counts and byte totals. The analysis script gives cell summaries and paired headline comparisons. Sensitivity sweeps, a round-by-round validity trace, and wire serialization are follow-on work.
+Current exports cover final consistency, path ownership and bid agreement, schedule validation, coverage, score, communication counts and byte totals. The analysis script gives cell summaries and paired headline comparisons. Sensitivity sweeps and wire serialization are follow-on work. A round-by-round trace is available for single runs (see Demo clip).
 
 ## Paper statistics and figures
 
@@ -95,3 +95,46 @@ equal `headline.json`. The paper repository rounds them into LaTeX macros.
 `test/test_dt_ed_cbba_paper_stats.py` checks Table I, the figure data and each
 prose value, rounded as the paper prints it, against the draft. It also checks
 that the figure script writes all three PDFs.
+
+## Demo clip
+
+`test/render_dt_demo.py` renders the MP4 for the video from one formal run,
+replayed with per-round tracing on. It needs Matplotlib and `ffmpeg` on `PATH`.
+The clip in the video was made with
+
+```bash
+python test/render_dt_demo.py --size 24 --seed 7 --topology threshold --loss 0.3 --fps 10
+# -> dist/demo_n24_seed7_threshold_loss30.mp4 (1920x1080, 52 s)
+```
+
+It tells one story, one caption at a time, so a presenter can narrate it:
+
+1. 24 robots share 72 tasks. Robot 18 fails and its 3 tasks are released.
+2. Plain ED-CBBA re-auctions, showing every state message delivered or lost,
+   until round 11, when no robot has anything new to send.
+3. Zoom on task 16. Robot 0 still believes robot 22 wins it; the other 22
+   survivors say robot 14. Robot 0's only neighbour, robot 22, sent that news
+   in rounds 7 and 8, and both messages were lost. Nothing resends them, so
+   robot 0 is still wrong at round 100.
+4. The same run under DT-ED-CBBA: robots 0 and 22 see their digests differ in
+   rounds 5 and 10, robot 0 sends a repair request in round 11, and robot 22's
+   repair response in round 12 fixes robot 0's belief.
+5. Round 100 side by side: plain ED-CBBA still disputes 3 tasks; under
+   DT-ED-CBBA all survivors agree from round 22.
+
+The script finds the story in the trace: a task disputed at the end of plain
+ED-CBBA by a single robot, the neighbour whose repair fixes it under DT-ED-CBBA,
+and that neighbour's lost messages after its last delivered one. Labels show each
+robot's belief at the round on screen. The script stops if a replayed run differs
+from `results/dt_ed_cbba/formal/trials.csv`, or if the run has no such story.
+`--no-captions` leaves out the caption bar for a narrated version, keeping the
+title line (method and round) and the labels on the map. Every render also writes
+the captions as a subtitle file next to the video (`.srt`, one cue per caption).
+That file is a timed cue sheet for the narrator and accessible captions for the
+version without them. `--pace 1.2` stretches every hold by 20% to fit a slower
+narration. `--still SECONDS` writes the frame at that time as a PNG instead of a video.
+
+Tracing is opt-in per solver (`solver.trace = []`, or `run_method(..., trace=True)`).
+It only reads solver state and draws no random numbers, so the formal results are
+unchanged. `test/test_dt_trace.py` checks the untraced runner against the formal
+rows, and checks that a traced run gives the same row and the same final status.
