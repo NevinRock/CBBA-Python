@@ -127,7 +127,12 @@ ED-CBBA by a single robot, the neighbour whose repair fixes it under DT-ED-CBBA,
 and that neighbour's lost messages after its last delivered one. Labels show each
 robot's belief at the round on screen. The script stops if a replayed run differs
 from `results/dt_ed_cbba/formal/trials.csv`, or if the run has no such story.
-`--still SECONDS` writes the frame at that time as a PNG instead of a video.
+`--no-captions` leaves out the caption bar for a narrated version, keeping the
+title line (method and round) and the labels on the map. Every render also writes
+the captions as a subtitle file next to the video (`.srt`, one cue per caption).
+That file is a timed cue sheet for the narrator and accessible captions for the
+version without them. `--pace 1.2` stretches every hold by 20% to fit a slower
+narration. `--still SECONDS` writes the frame at that time as a PNG instead of a video.
 
 Tracing is opt-in per solver (`solver.trace = []`, or `run_method(..., trace=True)`).
 It only reads solver state and draws no random numbers, so the formal results are

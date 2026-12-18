@@ -21,6 +21,8 @@ differs from results/dt_ed_cbba/formal/trials.csv.
 
 The clip used in the video:
     python test/render_dt_demo.py --size 24 --seed 7 --loss 0.3
+Without the caption bar, for a narrated version (captions go to the .srt either way):
+    python test/render_dt_demo.py --no-captions
 Write the frame at a given time (seconds) as a PNG instead, to check a scene:
     python test/render_dt_demo.py --still 30
 """
@@ -166,16 +168,16 @@ def focus_view(m, s):
 
 # Scenes ---------------------------------------------------------------------------------
 
-def scenes(m, s, rounds, fps):
+def scenes(m, s, rounds, fps, pace=1.0):
     """The frame list. Each frame is a dict describing what to draw; a frame equal to the
-    previous one reuses its image. Hold times are in seconds."""
+    previous one reuses its image. Hold times are in seconds, multiplied by pace."""
     frames = []
     failed = m["failed"]
     zoom = focus_view(m, s)
 
     def hold(seconds, **frame):
         frame.setdefault("view", FULL_VIEW)
-        n = max(1, round(seconds * fps))
+        n = max(1, round(seconds * pace * fps))
         for k in range(n):
             f = dict(frame)
             if "flash" in f:  # released tasks pulse twice a second
@@ -200,7 +202,7 @@ def scenes(m, s, rounds, fps):
 
     # 3. Zoom on the stale belief and the messages that never arrived.
     ed_title = f"Plain ED-CBBA, round {s['quiet']}"
-    steps = round(1.2 * fps)
+    steps = round(1.2 * pace * fps)
     for k in range(1, steps + 1):
         a = 0.5 - 0.5 * math.cos(math.pi * k / steps)  # ease in and out
         frames.append(dict(scene="focus", method="ed", stage="wrong", round=s["quiet"],
@@ -263,8 +265,9 @@ LEGEND = {
 
 
 class Renderer:
-    def __init__(self, mission, runs, story, topology, loss):
+    def __init__(self, mission, runs, story, topology, loss, captions=True):
         self.m, self.runs, self.s = mission, runs, story
+        self.captions = captions
         self.pos = {a.agent_id: (a.x, a.y) for a in mission["agents"]}
         self.task_pos = {t.task_id: (t.x, t.y) for t in mission["tasks"]}
         self.live = mission["live"]
@@ -355,6 +358,7 @@ class Renderer:
         self.last = frame
         self.title.set_text(frame["title"])
         self.caption.set_text(frame["caption"])
+        self.caption.set_visible(self.captions)
         self.set_legend(frame.get("legend"))
         result = frame["scene"] == "result"
         self.main.set_visible(not result)
@@ -445,6 +449,23 @@ class Renderer:
                     fontsize=22, bbox=dict(boxstyle="round,pad=0.3", fc=colour, ec="none"))
 
 
+def write_srt(frames, fps, path):
+    """The captions as a subtitle file, one cue per caption: a narration cue sheet,
+    and accessible captions for a version rendered without them."""
+    cues, start = [], 0
+    for i in range(1, len(frames) + 1):
+        if i == len(frames) or frames[i]["caption"] != frames[start]["caption"]:
+            cues.append((start / fps, i / fps, frames[start]["caption"]))
+            start = i
+
+    def stamp(t):
+        ms = round(t * 1000)
+        return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+    path.write_text("".join(f"{n}\n{stamp(a)} --> {stamp(b)}\n{text}\n\n"
+                            for n, (a, b, text) in enumerate(cues, 1)))
+    print(f"wrote {path} ({len(cues)} cues)")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -457,11 +478,17 @@ def main(argv=None):
     parser.add_argument("--fps", type=int, default=10)
     parser.add_argument("--out", type=Path, default=None,
                         help="output file (default dist/demo_n<size>_seed<seed>_<topology>_loss<pct>.mp4)")
+    parser.add_argument("--no-captions", action="store_true",
+                        help="leave out the caption bar, e.g. for a narrated version; "
+                             "the captions are still written to the .srt file")
+    parser.add_argument("--pace", type=float, default=1.0,
+                        help="multiply every hold time, e.g. 1.2 for a slower narration")
     parser.add_argument("--still", type=float, default=None, metavar="SECONDS",
                         help="write the frame at this time as a PNG instead of a video")
     args = parser.parse_args(argv)
 
     tag = f"n{args.size}_seed{args.seed}_{args.topology}_loss{round(args.loss * 100)}"
+    tag += "_nocaptions" * args.no_captions
     out = args.out or ROOT / "dist" / f"demo_{tag}.{'png' if args.still is not None else 'mp4'}"
     if args.still is None and not animation.writers.is_available("ffmpeg"):
         raise SystemExit("ffmpeg was not found on PATH. Install it (e.g. `sudo apt install "
@@ -471,8 +498,9 @@ def main(argv=None):
     check_against_formal(runs, args.size, args.seed, args.topology, args.loss, args.rounds)
     story = find_story(mission, runs)
     print("story:", story)
-    frames = scenes(mission, story, args.rounds, args.fps)
-    renderer = Renderer(mission, runs, story, args.topology, args.loss)
+    frames = scenes(mission, story, args.rounds, args.fps, args.pace)
+    renderer = Renderer(mission, runs, story, args.topology, args.loss,
+                        captions=not args.no_captions)
     out.parent.mkdir(parents=True, exist_ok=True)
     if args.still is not None:
         renderer.draw(frames[min(len(frames) - 1, round(args.still * args.fps))])
@@ -487,6 +515,7 @@ def main(argv=None):
     writer = animation.FFMpegWriter(fps=args.fps, codec="libx264", bitrate=8000,
                                     extra_args=["-pix_fmt", "yuv420p"])
     anim.save(out, writer=writer, dpi=100)
+    write_srt(frames, args.fps, out.with_suffix(".srt"))
     print(f"wrote {out} ({out.stat().st_size / 1e6:.1f} MB, {len(frames) / args.fps:.1f} s)")
     return 0
 
