@@ -2,16 +2,20 @@
 """Render the demo clip: one formal mission where a lost message leaves plain
 ED-CBBA stuck and DT-ED-CBBA repairs it.
 
-The clip tells one story in five scenes, with one caption at a time:
+The clip tells one story in four chapters, each under a fixed title:
 
   1. the team, then a robot fails and its tasks are released;
-  2. plain ED-CBBA re-auctions (every state message, delivered or lost) until
-     no robot has anything new to send;
-  3. zoom on one disputed task: one robot still holds a stale winner because
-     its neighbour's messages with the news were lost, and nothing resends them;
-  4. the same run under DT-ED-CBBA: digests differ twice, the robot sends a repair
+  2. plain ED-CBBA re-auctions until no robot has anything new to send; zoom on one
+     disputed task, where one robot holds a stale winner because its neighbour's messages
+     with the news were lost and nothing resends them;
+  3. the same run under DT-ED-CBBA: digests differ twice, the robot sends a repair
      request, and the neighbour's repair response fixes its belief;
-  5. both methods at the last round: plain ED-CBBA still disputed, DT-ED-CBBA agreed.
+  4. both methods side by side on the whole map, replayed from round 1 and fast-forwarded
+     to the last round: plain ED-CBBA still disputed, DT-ED-CBBA agreed.
+
+The captions are a model narration script, and each line is held for as long as it takes
+to say at --wps spoken words per second, with silent pauses at chapter breaks and
+changes of view. The .srt file is the script with its timings.
 
 Everything shown comes from replaying the formal run with per-round tracing on
 (test/run_dt_ed_cbba_experiment.py). The script picks the story from the trace
@@ -21,7 +25,7 @@ differs from results/dt_ed_cbba/formal/trials.csv.
 
 The clip used in the video:
     python test/render_dt_demo.py --size 24 --seed 7 --loss 0.3
-Without the caption bar, for a narrated version (captions go to the .srt either way):
+Without the caption bar, to narrate over (captions go to the .srt either way):
     python test/render_dt_demo.py --no-captions
 Write the frame at a given time (seconds) as a PNG instead, to check a scene:
     python test/render_dt_demo.py --still 30
@@ -31,6 +35,7 @@ import argparse
 import csv
 import math
 import sys
+import textwrap
 from collections import Counter
 from pathlib import Path
 
@@ -105,6 +110,8 @@ def find_story(mission, runs):
     final = disputed(mission, ed[-1])
     if not final:
         raise SystemExit("plain ED-CBBA ends consistent for this run; pick another seed")
+    if disputed(mission, dtr[-1]):
+        raise SystemExit("DT-ED-CBBA ends with disputed tasks for this run; pick another seed")
 
     def belief(entry, robot, task):
         w = entry["winners"][local[robot]][column[task]]
@@ -149,7 +156,7 @@ def find_story(mission, runs):
                     neighbour=neighbour, lost=lost, mismatches=mismatches[-2:],
                     request=requests[-1], fixed=fixed, quiet=quiet,
                     degree=sum(runs["ed"]["solver"].graph[local[robot]]),
-                    dt_settled=runs["dt"]["row"]["last_change"])
+                    dt_settled=runs["dt"]["row"]["last_change"], ed_disputed=len(final))
     raise SystemExit("no disputed task with a single stale robot that DT-ED-CBBA repairs; "
                      "pick another seed")
 
@@ -168,84 +175,134 @@ def focus_view(m, s):
 
 # Scenes ---------------------------------------------------------------------------------
 
-def scenes(m, s, rounds, fps, pace=1.0):
-    """The frame list. Each frame is a dict describing what to draw; a frame equal to the
-    previous one reuses its image. Hold times are in seconds, multiplied by pace."""
-    frames = []
-    failed = m["failed"]
-    zoom = focus_view(m, s)
+def spoken_words(text):
+    """Words as spoken: '22' is 'twenty-two' (two), '30%' is 'thirty percent' (two)."""
+    n = 0
+    for word in text.split():
+        digits = "".join(c for c in word if c.isdigit())
+        if digits:
+            v = int(digits)
+            n += 1 if v <= 20 or (v < 100 and v % 10 == 0) else 2
+            n += "%" in word
+        else:
+            n += 1
+    return n
 
-    def hold(seconds, **frame):
+
+def scenes(m, s, rounds, fps, pace=1.0, wps=2.3):
+    """The frame list. Each frame is a dict describing what to draw; a frame equal to the
+    previous one reuses its image.
+
+    The clip is four chapters, each with a fixed title, timed to a model narration. Each
+    line of the script is held on screen for as long as it takes to say at `wps` spoken
+    words per second, and the visuals for that line share its time. Lines within a chapter
+    run on without a break; the chapter breaks and changes of view get a silent pause.
+    All times are multiplied by `pace`."""
+    frames = []
+    failed, stale, nb = m["failed"], s["stale"], s["neighbour"]
+    zoom = focus_view(m, s)
+    who = f"robot {stale}'s only neighbour" if s["degree"] == 1 else f"its neighbour robot {nb}"
+
+    def n_frames(seconds):
+        return max(1, round(seconds * pace * fps))
+
+    def hold(n, **frame):
         frame.setdefault("view", FULL_VIEW)
-        n = max(1, round(seconds * pace * fps))
         for k in range(n):
             f = dict(frame)
             if "flash" in f:  # released tasks pulse twice a second
                 f["flash"] = (2 * k // fps) % 2 == 0
             frames.append(f)
 
+    def say(caption, *shots, least=0.0):
+        """Show `shots` (weight, frame) one after another, sharing the time it takes to say
+        `caption` (or `least` seconds, if longer), in proportion to their weights."""
+        n = n_frames(max(spoken_words(caption) / wps, least))
+        total, used = sum(w for w, _ in shots), 0
+        for i, (w, frame) in enumerate(shots):
+            k = n - used if i == len(shots) - 1 else round(n * w / total)
+            hold(max(1, k), caption=caption, **frame)
+            used += k
+
+    def pause(seconds, **frame):
+        hold(n_frames(seconds), caption="", **frame)
+
     # 1. The team and the failure.
-    hold(2.5, scene="map", title=f"{m['size']} robots share {len(m['task_ids'])} tasks",
-         caption="Each robot holds a belief of who wins every task")
-    hold(4.5, scene="failure", flash=True, title=f"Robot {failed} fails",
-         caption=f"Its {len(m['initial_paths'][failed])} tasks are released. The survivors "
-                 f"re-auction over a radio that loses 30% of messages")
+    ch1 = "A robot fails"
+    pause(1.0, scene="map", title=ch1)
+    say("We'll watch the baseline handle a robot failure, "
+        "then replay the same run with our method.",
+        (1, dict(scene="map", title=ch1)))
+    failure = dict(scene="failure", flash=True, title=ch1)
+    say(f"Robot {failed} fails and its {len(m['initial_paths'][failed])} tasks are "
+        f"re-auctioned, while the radio drops 30% of messages.", (1, failure))
+    pause(1.0, **failure)
 
-    # 2. Plain ED-CBBA re-auctions until it goes quiet.
-    for r in range(1, s["quiet"]):
-        hold(0.7, scene="round", method="ed", round=r, title=f"Plain ED-CBBA, round {r}",
-             caption="A robot sends its state message only when its beliefs change",
-             legend=("delivered", "lost"))
-    hold(2.5, scene="round", method="ed", round=s["quiet"],
-         title=f"Plain ED-CBBA, round {s['quiet']}",
-         caption="No robot has anything new to send, so plain ED-CBBA goes quiet")
-
-    # 3. Zoom on the stale belief and the messages that never arrived.
-    ed_title = f"Plain ED-CBBA, round {s['quiet']}"
-    steps = round(1.2 * pace * fps)
+    # 2. Plain ED-CBBA re-auctions until it goes quiet; one robot is left stale.
+    ch2 = "The baseline: plain ED-CBBA"
+    quiet = s["quiet"]
+    say(f"Robots only send when their beliefs change, so by round {quiet} the traffic stops.",
+        *[(1, dict(scene="round", method="ed", round=r, title=ch2, counter=f"round {r}",
+                   legend=("delivered", "lost"))) for r in range(1, quiet)],
+        (2.5, dict(scene="round", method="ed", round=quiet, title=ch2,
+                   counter=f"round {quiet}", legend=("delivered", "lost"))),
+        least=0.55 * (quiet - 1) + 1.5)
+    steps = n_frames(1.2)  # the zoom is a change of view: let it land before speaking
     for k in range(1, steps + 1):
         a = 0.5 - 0.5 * math.cos(math.pi * k / steps)  # ease in and out
-        frames.append(dict(scene="focus", method="ed", stage="wrong", round=s["quiet"],
-                           title=ed_title,
-                           caption="But not everyone agrees",
+        frames.append(dict(scene="focus", method="ed", stage="wrong", round=quiet, title=ch2,
+                           counter=f"round {quiet}", caption="",
                            view=tuple(f + a * (z - f) for f, z in zip(FULL_VIEW, zoom))))
-    hold(4, scene="focus", method="ed", view=zoom, stage="wrong", round=s["quiet"],
-         title=ed_title,
-         caption=f"Robot {s['stale']} still thinks robot {s['wrong']} wins task {s['task']}. "
-                 f"Everyone else says robot {s['truth']}")
-    who = f"Its only neighbour, robot {s['neighbour']}," if s["degree"] == 1 else \
-        f"Its neighbour robot {s['neighbour']}"
-    for i, r in enumerate(s["lost"]):
-        caption = (f"{who} sent the news in round {r}. Lost" if i == 0 else
-                   f"Robot {s['neighbour']} sent it again in round {r}. Lost again")
-        hold(2.5, scene="focus", method="ed", view=zoom, stage="lost", round=r,
-             title=f"Plain ED-CBBA, round {r}", caption=caption, legend=("lost",))
-    hold(4, scene="focus", method="ed", view=zoom, stage="stuck", round=rounds,
-         title=f"Plain ED-CBBA, round {rounds}",
-         caption=f"Nothing is ever resent, so robot {s['stale']} stays wrong to the last round")
+    pause(0.5, scene="focus", method="ed", view=zoom, stage="wrong", round=quiet, title=ch2,
+          counter=f"round {quiet}")
+    say(f"But robot {stale} still thinks robot {s['wrong']} wins task {s['task']}, "
+        f"while everyone else says robot {s['truth']} is the winner.",
+        (1, dict(scene="focus", method="ed", view=zoom, stage="wrong", round=quiet,
+                 title=ch2, counter=f"round {quiet}")))
+    rounds_lost = " and ".join(str(r) for r in s["lost"])
+    say(f"Back in round{'s' * (len(s['lost']) > 1)} {rounds_lost}, {who} sent the news that "
+        f"{s['truth']} wins, but {'both messages were' if len(s['lost']) == 2 else 'it was'} lost,",
+        *[(1, dict(scene="focus", method="ed", view=zoom, stage="lost", round=r, title=ch2,
+                   counter=f"round {r}", legend=("lost",))) for r in s["lost"]])
+    stuck = dict(scene="focus", method="ed", view=zoom, stage="stuck", round=rounds,
+                 title=ch2, counter=f"round {rounds}")
+    say(f"and since nothing is ever resent, robot {stale} stays wrong to the end.", (1, stuck))
+    pause(1.0, **stuck)
 
-    # 4. The same run under DT-ED-CBBA.
-    hold(3.5, scene="focus", method="dt", view=zoom, stage="intro", round=s["mismatches"][0],
-         title="The same run with DT-ED-CBBA",
-         caption="Same mission, same losses. Every 5 rounds each robot also "
-                 "broadcasts a digest, a hash of its beliefs")
-    for i, r in enumerate(s["mismatches"]):
-        hold(2.5, scene="focus", method="dt", view=zoom, stage="mismatch", round=r,
-             title=f"DT-ED-CBBA, round {r}",
-             caption=f"Robots {s['stale']} and {s['neighbour']} see that their digests differ"
-                     + (" again" if i else ""), legend=("mismatch",))
-    hold(2.5, scene="focus", method="dt", view=zoom, stage="request", round=s["request"],
-         title=f"DT-ED-CBBA, round {s['request']}",
-         caption=f"After two mismatches, robot {s['stale']} asks robot {s['neighbour']} "
-                 f"for its state message", legend=("request",))
-    hold(4, scene="focus", method="dt", view=zoom, stage="fixed", round=s["fixed"],
-         title=f"DT-ED-CBBA, round {s['fixed']}",
-         caption=f"Robot {s['neighbour']} replies to robot {s['stale']} alone. "
-                 f"Robot {s['stale']} now agrees", legend=("response",))
+    # 3. The same run under DT-ED-CBBA.
+    ch3 = "Our method: DT-ED-CBBA"
+    m1, m2 = s["mismatches"]
+    say("Now the same run with our method, where neighbours also swap a short digest "
+        "of their beliefs.",
+        (1, dict(scene="focus", method="dt", view=zoom, stage="intro", round=m1, title=ch3,
+                 counter=f"round {m1}")))
+    say(f"Their digests differ twice, so robot {stale} asks robot {nb} directly,",
+        *[(1, dict(scene="focus", method="dt", view=zoom, stage="mismatch", round=r,
+                   title=ch3, counter=f"round {r}", legend=("mismatch",))) for r in (m1, m2)],
+        (1.2, dict(scene="focus", method="dt", view=zoom, stage="request", round=s["request"],
+                   title=ch3, counter=f"round {s['request']}", legend=("request",))))
+    fixed = dict(scene="focus", method="dt", view=zoom, stage="fixed", round=s["fixed"],
+                 title=ch3, counter=f"round {s['fixed']}", legend=("response",))
+    say(f"and one reply from robot {nb} brings it into agreement.", (1, fixed), least=3.0)
+    pause(1.0, **fixed)
 
-    # 5. Both methods at the last round.
-    hold(6, scene="result", title=f"Round {rounds}, the end of the run",
-         caption="Same mission, failure and losses. The methods differ only in when robots send")
+    # 4. Both methods side by side on the whole map, replayed from round 1: slowly while
+    # beliefs still change, then fast-forward through the quiet rounds to the last one.
+    ch4 = "Side by side: the whole run"
+    busy = max(s["quiet"], s["dt_settled"] + 1)
+    race = lambda r: dict(scene="race", round=r, title=ch4, counter=f"round {r}",  # noqa: E731
+                          legend=("delivered", "lost", "disputed"))
+    pause(1.0, **race(1))  # a new layout: let it land
+    intro = "Here's a side by side of both methods running."
+    slow = [r for r in range(1, busy + 1) for _ in range(n_frames(0.3))]
+    for k, r in enumerate(slow):
+        hold(1, caption=intro if k < n_frames(spoken_words(intro) / wps) else "", **race(r))
+    fast = n_frames(2.0)
+    for k in range(1, fast + 1):
+        hold(1, caption="", **race(busy + round(k * (rounds - busy) / fast)))
+    say(f"By the last round the baseline still has {s['ed_disputed']} disputed "
+        f"task{'s' * (s['ed_disputed'] != 1)}, and ours has none.", (1, race(rounds)))
+    pause(2.0, **race(rounds))
     return frames
 
 
@@ -255,6 +312,8 @@ LEGEND = {
     "delivered": Line2D([], [], color=DELIVERED, lw=3, label="state message delivered"),
     "lost": Line2D([], [], color=LOST, lw=3, ls="--", marker="x", markersize=14,
                    markeredgewidth=3, label="message lost"),
+    "disputed": Line2D([], [], color=LOST, ls="none", marker="D", markersize=16,
+                       markeredgecolor="black", label="disputed task"),
     "mismatch": Line2D([], [], color=MISMATCH, lw=4, ls="-.", marker="*", markersize=20,
                        label="digests differ"),
     "request": Line2D([], [], color=REQUEST, lw=4, marker=">", markersize=14,
@@ -273,18 +332,20 @@ class Renderer:
         self.live = mission["live"]
         self.graph = runs["ed"]["solver"].graph
         self.released = set(mission["initial_paths"].get(mission["failed"], []))
-        self.final = {k: disputed(mission, runs[k]["trace"][-1]) for k in runs}
+        self.disputes = {k: [disputed(mission, e) for e in runs[k]["trace"]] for k in runs}
         self.fig = plt.figure(figsize=(19.2, 10.8), dpi=100)
         self.main = self.fig.add_axes([0.25, 0.14, 0.5, 0.72])
-        self.pair = [self.fig.add_axes([0.07, 0.14, 0.38, 0.64]),
-                     self.fig.add_axes([0.55, 0.14, 0.38, 0.64])]
+        self.pair = [self.fig.add_axes([0.07, 0.12, 0.38, 0.6]),
+                     self.fig.add_axes([0.55, 0.12, 0.38, 0.6])]
         self.title = self.fig.text(0.5, 0.975, "", ha="center", va="top", fontsize=34,
                                    weight="bold")
-        self.caption = self.fig.text(0.5, 0.07, "", ha="center", va="center", fontsize=27,
+        self.caption = self.fig.text(0.5, 0.068, "", ha="center", va="center", fontsize=25,
                                      bbox=dict(boxstyle="round,pad=0.5", fc="#f2f2f2", ec="none"))
         self.fig.text(0.99, 0.008, f"Formal run: {mission['size']} robots, {TOPOLOGY[topology]}, "
                       f"{loss:.0%} loss, seed {mission['seed']}", ha="right", va="bottom",
                       fontsize=14, color="#666666")
+        self.counter = self.fig.text(0.97, 0.975, "", ha="right", va="top", fontsize=28,
+                                     color="#444444")
         self.legend = None
         self.last = None
 
@@ -357,10 +418,11 @@ class Renderer:
             return
         self.last = frame
         self.title.set_text(frame["title"])
-        self.caption.set_text(frame["caption"])
-        self.caption.set_visible(self.captions)
+        self.counter.set_text(frame.get("counter", ""))
+        self.caption.set_text(textwrap.fill(frame["caption"], 72))
+        self.caption.set_visible(self.captions and bool(frame["caption"]))
         self.set_legend(frame.get("legend"))
-        result = frame["scene"] == "result"
+        result = frame["scene"] == "race"
         self.main.set_visible(not result)
         for ax in self.pair:
             ax.set_visible(result)
@@ -431,19 +493,28 @@ class Renderer:
         return {robot: self.live[row[j]] if row[j] >= 0 else -1
                 for robot, row in zip(self.live, entry["winners"])}
 
-    def draw_result(self, frame):
+    def draw_race(self, frame):
+        """Both methods at one round: its state messages, and the tasks disputed after it."""
         names = {"ed": "Plain ED-CBBA", "dt": "DT-ED-CBBA"}
+        r = frame["round"]
         for ax, method in zip(self.pair, ("ed", "dt")):
             self.base(ax, FULL_VIEW)
-            bad = self.final[method]
+            for k, i, ok in self.runs[method]["trace"][r - 1]["state"]:
+                if ok:
+                    self.line(ax, self.pos[self.live[k]], self.pos[self.live[i]],
+                              color=DELIVERED, lw=2, zorder=4)
+            for k, i, ok in self.runs[method]["trace"][r - 1]["state"]:
+                if not ok:
+                    self.lost_link(ax, self.live[k], self.live[i], lw=2, size=9)
+            bad = self.disputes[method][r - 1]
             for task in bad:
-                ax.plot(*self.task_pos[task], ls="none", marker="D", markersize=24,
-                        markerfacecolor=LOST, markeredgecolor="black", markeredgewidth=2,
+                ax.plot(*self.task_pos[task], ls="none", marker="D", markersize=18,
+                        markerfacecolor=LOST, markeredgecolor="black", markeredgewidth=1.5,
                         zorder=6)
             if bad:
-                verdict, colour = f"{len(bad)} task{'s' * (len(bad) != 1)} still disputed", BAD
+                verdict, colour = f"{len(bad)} task{'s' * (len(bad) != 1)} disputed", BAD
             else:
-                verdict, colour = f"all survivors agree (from round {self.s['dt_settled']})", GOOD
+                verdict, colour = "all survivors agree", GOOD
             ax.set_title(names[method], fontsize=28, weight="bold", pad=56)
             ax.text(0.5, 1.025, verdict, transform=ax.transAxes, ha="center", va="bottom",
                     fontsize=22, bbox=dict(boxstyle="round,pad=0.3", fc=colour, ec="none"))
@@ -455,7 +526,8 @@ def write_srt(frames, fps, path):
     cues, start = [], 0
     for i in range(1, len(frames) + 1):
         if i == len(frames) or frames[i]["caption"] != frames[start]["caption"]:
-            cues.append((start / fps, i / fps, frames[start]["caption"]))
+            if frames[start]["caption"]:  # silent pauses get no cue
+                cues.append((start / fps, i / fps, frames[start]["caption"]))
             start = i
 
     def stamp(t):
@@ -483,6 +555,8 @@ def main(argv=None):
                              "the captions are still written to the .srt file")
     parser.add_argument("--pace", type=float, default=1.0,
                         help="multiply every hold time, e.g. 1.2 for a slower narration")
+    parser.add_argument("--wps", type=float, default=2.3,
+                        help="model narration pace in spoken words per second (default 2.3)")
     parser.add_argument("--still", type=float, default=None, metavar="SECONDS",
                         help="write the frame at this time as a PNG instead of a video")
     args = parser.parse_args(argv)
@@ -498,7 +572,7 @@ def main(argv=None):
     check_against_formal(runs, args.size, args.seed, args.topology, args.loss, args.rounds)
     story = find_story(mission, runs)
     print("story:", story)
-    frames = scenes(mission, story, args.rounds, args.fps, args.pace)
+    frames = scenes(mission, story, args.rounds, args.fps, args.pace, args.wps)
     renderer = Renderer(mission, runs, story, args.topology, args.loss,
                         captions=not args.no_captions)
     out.parent.mkdir(parents=True, exist_ok=True)
