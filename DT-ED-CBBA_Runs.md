@@ -79,9 +79,9 @@ The figure PDFs are not committed here. The paper repository keeps the rendered 
 
 | Figure | Contents | Parameters |
 |---|---|---|
-| Fig. 2 | Valid runs at round 100 (% of 50) against loss | Each panel is one team size (6, 12 and 24 robots before failure) and topology (minimum connected range, fully connected). All four methods are shown. |
+| Fig. 2 | Valid allocations at round 100 (% of 50) against loss | Each panel is one team size (6, 12 and 24 robots before failure) and topology (minimum connected range, complete graph). All four methods are shown. |
 | Fig. 3 | Mean modeled directed link-attempt bytes (decimal MB, log scale) against loss | 24 robots, both topologies, all four methods |
-| Fig. 4 | Mean link-attempt bytes split into full state, digests, repair requests and repair responses. Each bar is labelled with its valid runs. | 24 robots, minimum connected range, 30% and 60% loss. ED, Refresh/5 and DT-ED are shown. |
+| Fig. 4 | Mean link-attempt bytes split into ordinary broadcasts, digests, repair requests and repair responses. Each bar is labelled with its valid allocations. | 24 robots, minimum connected range, 30% and 60% loss. Plain ED-CBBA, periodic rebroadcast and DT-ED-CBBA are shown. |
 
 The split uses the byte model of the runner: ordinary state is
 `17 + 12T + 4N_s` bytes (T = 3N tasks, N_s = N - 1 survivors), a digest 33

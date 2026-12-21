@@ -29,16 +29,20 @@ _spec = importlib.util.spec_from_file_location(
 stats = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(stats)
 
-# Short method names as in the draft's legends.
-SHORT = dict(standard="Standard", ed="ED", refresh="Refresh/5", dt="DT-ED")
+# Method names as the paper's prose uses them (GLOSSARY.md in the report repository).
+NAME = dict(standard="Standard CBBA", ed="Plain ED-CBBA", refresh="Periodic rebroadcast",
+            dt="DT-ED-CBBA")
+# Fig. 4's tick labels, broken over two lines to fit under the bars.
+TICK = dict(standard="Standard\nCBBA", ed="Plain\nED-CBBA", refresh="Periodic\nrebroadcast",
+            dt="DT-ED-CBBA")
 STYLE = dict(
     standard=dict(color="#222222", ls=":", marker="s", mfc="white"),
     ed=dict(color="#b5520f", ls="--", marker="x"),
     refresh=dict(color="#1f5aa6", ls="-.", marker="o", mfc="white"),
     dt=dict(color="#0b7a5a", ls="-", marker="^"),
 )
-TOPOLOGY = dict(threshold="Minimum connected range", full="Fully connected")
-PARTS = (("state", "Full-state broadcasts", "#2457a0"),
+TOPOLOGY = dict(threshold="Minimum connected range", full="Complete graph")
+PARTS = (("state", "Ordinary broadcasts", "#2457a0"),
          ("digest", "Digests", "#0b8f6e"),
          ("request", "Repair requests", "#a3460f"),
          ("repair", "Repair responses", "#7a4fa3"))
@@ -70,14 +74,14 @@ def fig2_validity(data, out):
     for a, panel in zip(axes.flat, data["panels"]):
         for m, cell in panel["methods"].items():
             frac = [100 * v / n for v, n in zip(cell["valid"], cell["runs"])]
-            a.plot(xs, frac, label=SHORT[m], **STYLE[m], **LINE)
+            a.plot(xs, frac, label=NAME[m], **STYLE[m], **LINE)
         a.set_title(f"{panel['size']} robots")
         a.set_xticks(xs)
         a.set_ylim(-4, 106)
         a.set_yticks([0, 25, 50, 75, 100])
         a.grid(axis="x", visible=False)
     for row, topology in zip(axes, ("threshold", "full")):
-        row[0].set_ylabel(f"{TOPOLOGY[topology]}\nValid runs (%)")
+        row[0].set_ylabel(f"{TOPOLOGY[topology]}\nValid allocations (%)")
     for a in axes[-1]:
         a.set_xlabel("Packet loss (%)")
     method_legend(fig, axes[0, 0])
@@ -91,7 +95,7 @@ def fig3_link_bytes(data, out):
     fig, axes = plt.subplots(1, 2, figsize=(7.16, 2.5), sharey=True)
     for a, panel in zip(axes, data["panels"]):
         for m, mb in panel["methods"].items():
-            a.plot(xs, mb, label=SHORT[m], **STYLE[m], **LINE)
+            a.plot(xs, mb, label=NAME[m], **STYLE[m], **LINE)
         a.set_title(TOPOLOGY[panel["topology"]])
         a.set_yscale("log")
         a.set_xticks(xs)
@@ -123,7 +127,7 @@ def fig4_composition(data, out):
         for i, b in enumerate(bars):
             a.annotate(f"{b['valid']}/{b['runs']} valid", (i, bottom[i]), xytext=(0, 3),
                        textcoords="offset points", ha="center", va="bottom", fontsize=8)
-        a.set_xticks(list(x), [SHORT[b["method"]] for b in bars])
+        a.set_xticks(list(x), [TICK[b["method"]] for b in bars])
         a.set_title(f"{round(100 * panel['loss'])}% packet loss")
         a.set_ylim(0, top * 1.2)
         a.grid(axis="x", visible=False)
