@@ -60,7 +60,7 @@ Use fresh output directories. The runner writes mission inputs and trial rows as
 
 The solver keeps the existing draw stream for ordinary state messages and draws control deliveries independently by class and directed link. If ordinary and repair state both arrive from one sender in a round, consensus applies their identical round-start snapshot once and the ledger charges both transmissions. Only an ordinary broadcast updates the ordinary ED send history. Byte counts use the proposal's application-layer sizing model. The transport is an in-process simulation with one episode per solve and no delayed packet delivery or replay.
 
-Current exports cover final consistency, path ownership and bid agreement, schedule validation, coverage, score, communication counts and byte totals. The analysis script gives cell summaries and paired headline comparisons. Sensitivity sweeps, a round-by-round validity trace, and wire serialization are follow-on work.
+Current exports cover final consistency, path ownership and bid agreement, schedule validation, coverage, score, communication counts and byte totals. The analysis script gives cell summaries and paired headline comparisons. Sensitivity sweeps and wire serialization are follow-on work. A round-by-round trace is available for single runs (see Demo clip).
 
 ## Paper statistics and figures
 
@@ -111,3 +111,58 @@ python test/dt_ed_cbba_graph_stats.py results/dt_ed_cbba/formal ../coursework/re
 ```
 
 `test/test_dt_ed_cbba_graph_stats.py` checks the values the paper prints.
+
+## Demo clip
+
+`test/render_dt_demo.py` renders the MP4 for the video from one formal run,
+replayed with per-round tracing on. It needs Matplotlib and `ffmpeg` on `PATH`.
+The clip in the video was made with
+
+```bash
+python test/render_dt_demo.py --size 24 --seed 7 --topology threshold --loss 0.3 --fps 10
+# -> dist/demo_n24_seed7_threshold_loss30.mp4 (1920x1080, 86.4 s at --wps 2.3)
+```
+
+It tells one story in four chapters, each under a fixed title, with the round
+in a counter at the top right:
+
+1. **A robot fails.** 24 robots share 72 tasks. Robot 18 fails and its 3 tasks
+   are released.
+2. **The baseline: plain ED-CBBA.** It re-auctions, showing every state message
+   delivered or lost, until round 11, when no robot has anything new to send.
+   Then it zooms on task 16. Robot 0 still believes robot 22 wins it; the other
+   22 survivors say robot 14. Robot 0's only neighbour, robot 22, sent that news
+   in rounds 7 and 8, and both messages were lost. Nothing resends them, so
+   robot 0 is still wrong at round 100.
+3. **Our method: DT-ED-CBBA.** The same run: robots 0 and 22 see their digests
+   differ in rounds 5 and 10, robot 0 sends a repair request in round 11, and
+   robot 22's repair response in round 12 fixes robot 0's belief.
+4. **Side by side: the whole run.** Both methods on the whole map, replayed
+   from round 1 with their state messages and their disputed tasks marked red
+   each round (repair messages are not drawn). Rounds 1 to 22 play at 0.3 s each,
+   then the quiet rounds fast-forward in 2 s to round 100: plain ED-CBBA still
+   disputes 3 tasks, and under DT-ED-CBBA all survivors agree from round 22.
+
+The captions are a model narration script. Each line is held for as long as it
+takes to say at `--wps` spoken words per second (default 2.3; numbers count as
+spoken, so "22" is two words), and the visuals for a line share its time. Lines
+within a chapter run on. Silent pauses come only at chapter breaks and changes
+of view (the opening map, the zoom, the side-by-side replay).
+
+The script finds the story in the trace: a task disputed at the end of plain
+ED-CBBA by a single robot, the neighbour whose repair fixes it under DT-ED-CBBA,
+and that neighbour's lost messages after its last delivered one. Labels show each
+robot's belief at the round on screen. The script stops if a replayed run differs
+from `results/dt_ed_cbba/formal/trials.csv`, if the run has no such story, or if
+DT-ED-CBBA does not end with every survivor agreeing.
+`--no-captions` leaves out the caption bar for a narrated version, keeping the
+chapter title, the round counter and the labels on the map. Every render also
+writes the captions as a subtitle file next to the video (`.srt`, one cue per
+line, none for the silent pauses). That file is the timed script for the
+narrator. `--wps 2.6` fits a faster speaker; `--pace 1.2` stretches every hold,
+pauses included, by 20%. `--still SECONDS` writes the frame at that time as a PNG instead of a video.
+
+Tracing is opt-in per solver (`solver.trace = []`, or `run_method(..., trace=True)`).
+It only reads solver state and draws no random numbers, so the formal results are
+unchanged. `test/test_dt_trace.py` checks the untraced runner against the formal
+rows, and checks that a traced run gives the same row and the same final status.
