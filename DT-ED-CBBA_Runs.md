@@ -96,6 +96,22 @@ equal `headline.json`. The paper repository rounds them into LaTeX macros.
 prose value, rounded as the paper prints it, against the draft. It also checks
 that the figure script writes all three PDFs.
 
+### Survivor-graph structure
+
+`test/dt_ed_cbba_graph_stats.py` gives the paper's graph-structure values. It
+rebuilds each 24-robot survivor graph from `missions.jsonl` at the minimum
+connected range, using `connect_threshold`, `adjacency` and `graph_stats`
+from `test/run_exp3_shared.py`. It checks that range against `trials.csv`, then
+records the algebraic connectivity (lambda_2), diameter and mean degree. It
+also splits the missions by whether DT-ED-CBBA ended valid at 60% loss.
+
+```powershell
+python test/dt_ed_cbba_graph_stats.py   # -> results/dt_ed_cbba/formal/graph_stats.json
+python test/dt_ed_cbba_graph_stats.py results/dt_ed_cbba/formal ../coursework/report_2/data/graph_stats.json
+```
+
+`test/test_dt_ed_cbba_graph_stats.py` checks the values the paper prints.
+
 ## Demo clip
 
 `test/render_dt_demo.py` renders the MP4 for the video from one formal run,

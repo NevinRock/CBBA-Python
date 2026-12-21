@@ -1,5 +1,13 @@
 # CBBA-Python: event-driven communication and failure re-auction
 
+This repository is a fork of Zehui Lu's
+[CBBA-Python](https://github.com/zehuilu/CBBA-Python) (MIT licence), which
+provides the base CBBA solver and the original examples. Commits up to
+`269b14a` (April 2021) are upstream. Our group's work starts at `dc64448`
+(November 2026) and adds event-driven communication, failure re-auction, and
+the experiments described below. The full repository and its commit history
+are at <https://github.com/NevinRock/CBBA-Python>.
+
 ## Experiment results at a glance
 
 The table shows selected 24-robot conditions from the main studies. Each
