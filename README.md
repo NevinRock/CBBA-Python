@@ -98,6 +98,8 @@ scripts save PNG files and also run without a display.
 
 | `./run_gui.sh` | Open the first original example in Qt plot windows |
 
+To build the coursework submission archive, run `python scripts/build_submission_zip.py --check`.
+
 Run these commands from the repository root. For the original examples on a
 headless machine, prefix the command with `MPLBACKEND=Agg`.
 
