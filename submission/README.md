@@ -26,8 +26,10 @@ the demo clip needs `ffmpeg`.
 
 ## 1. Regenerate the figures and numbers (under a minute)
 
-This uses the saved trials, so no simulation is run. We measured the times in this README on
-a 16-thread Linux laptop with Python 3.12.
+This uses the saved trials. Only the Fig. 5 script runs a simulation. It replays one saved
+trial and stops if the initial allocation or the number of assigned tasks differs from the
+saved trial. We measured the times in this README on a 16-thread Linux laptop with Python
+3.12.
 
 <!-- checked by build_submission_zip.py -->
 ```sh
@@ -35,6 +37,7 @@ python test/dt_ed_cbba_paper_stats.py results/dt_ed_cbba/formal paper/data/paper
 python test/dt_ed_cbba_graph_stats.py results/dt_ed_cbba/formal paper/data/graph_stats.json
 python paper/scripts/make_tables.py
 python test/dt_ed_cbba_paper_figures.py results/dt_ed_cbba/formal paper/figures
+python test/dt_ed_cbba_reallocation_figure.py results/dt_ed_cbba/formal paper/figures/fig5_reallocation.pdf
 ```
 
 To compile Fig. 1, which is a TikZ diagram:
@@ -50,6 +53,7 @@ pdflatex fig1_standalone.tex
 | Fig. 2, valid allocations | `test/dt_ed_cbba_paper_figures.py` | `paper/figures/fig2_validity.pdf` |
 | Fig. 3, link-attempt bytes | `test/dt_ed_cbba_paper_figures.py` | `paper/figures/fig3_link_bytes.pdf` |
 | Fig. 4, bytes by message type | `test/dt_ed_cbba_paper_figures.py` | `paper/figures/fig4_composition.pdf` |
+| Fig. 5, example recovery | `test/dt_ed_cbba_reallocation_figure.py` | `paper/figures/fig5_reallocation.pdf` |
 | Table I, headline results | `test/dt_ed_cbba_paper_stats.py`, then `paper/scripts/make_tables.py` | `paper/generated/table1.tex` |
 | Table II, repair time | Worked out from the formulas in the table, not from trials | none |
 | Results quoted in the text | `test/dt_ed_cbba_paper_stats.py`, then `paper/scripts/make_tables.py` | `paper/generated/numbers.tex` |
@@ -100,6 +104,7 @@ python test/run_dt_ed_cbba_experiment.py --sizes 24 --topologies threshold --los
 | Message sizes in bytes | state 17 + 12T + 4Nₛ, digest 33, request 37, response state + 4 | `run_method()`, `test/run_dt_ed_cbba_experiment.py` |
 | Map, robot speed, task value, discount, capacity, incumbency bonus | 100 m, 5 m/s, 100, 0.02, 4 tasks, 10% | `EXPERIMENT` in `config_exp3_shared.json` |
 | Task durations and start window | 8 s (shared: air 10 s, ground 5 s), 0–240 s | `TASK_DEFAULTS` in `config_exp3_shared.json` |
+| Fig. 5 example | 6 robots, seed 12, 30% loss, `threshold` graph | `SIZE`, `SEED`, `LOSS` and `load_example()` in `test/dt_ed_cbba_reallocation_figure.py` |
 
 T is the number of tasks and Nₛ the number of surviving robots. The runner's four methods
 are `standard` (standard CBBA), `ed` (plain ED-CBBA), `refresh` (periodic rebroadcast) and

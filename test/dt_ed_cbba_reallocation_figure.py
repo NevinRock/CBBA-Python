@@ -78,7 +78,7 @@ def draw(output, config, robots, tasks, failed, released, before, after):
     plt.rcParams.update({"font.family": "sans-serif",
                          "font.sans-serif": ["Arial", "DejaVu Sans"],
                          "font.size": 7.3, "text.color": INK})
-    fig, axes = plt.subplots(1, 2, figsize=(7.16, 3.0), sharex=True, sharey=True)
+    fig, axes = plt.subplots(1, 2, figsize=(3.5, 2.15), sharex=True, sharey=True)
     titles = ("Before robot R1 fails", "After DT-ED-CBBA recovery")
     for panel, (ax, owners, title) in enumerate(zip(axes, (before, after), titles)):
         ax.set_title(title, fontsize=8, loc="left", pad=5)
@@ -94,7 +94,7 @@ def draw(output, config, robots, tasks, failed, released, before, after):
             spine.set_color("#c3c8cf")
         ax.scatter([task.x for task in tasks if task.task_id not in released],
                    [task.y for task in tasks if task.task_id not in released],
-                   s=11, color="#d0d4da", zorder=2)
+                   s=7, color="#d0d4da", zorder=2)
         for task_id in released:
             task = task_by_id[task_id]
             owner = robot_by_id[owners[task_id]]
@@ -103,28 +103,30 @@ def draw(output, config, robots, tasks, failed, released, before, after):
                     alpha=0.8, zorder=1)
         for robot in robots:
             if robot.agent_id == failed:
-                ax.scatter(robot.x, robot.y, marker="X", s=80, color=ORANGE,
+                ax.scatter(robot.x, robot.y, marker="X", s=50, color=ORANGE,
                            edgecolor="white", linewidth=0.5, zorder=4,
                            alpha=1.0 if panel == 0 else 0.35)
             else:
-                ax.scatter(robot.x, robot.y, marker="^", s=45, color=INK,
+                ax.scatter(robot.x, robot.y, marker="^", s=28, color=INK,
                            edgecolor="white", linewidth=0.5, zorder=4)
             if panel == 1 and robot.agent_id == failed:
                 continue
-            dx = -17 if robot.x > 80 else 4
-            dy = 5 if robot.agent_id != failed else 15
+            dx = -11 if robot.x > 80 else 4
+            dy = 4
+            if robot.agent_id == failed:
+                dx, dy = 5, -2  # clear of the task lines
             ax.annotate(f"R{robot.agent_id}", (robot.x, robot.y),
                         xytext=(dx, dy), textcoords="offset points",
-                        fontsize=6.8, color=INK)
-        # These two tasks are close; place their IDs on opposite sides.
-        offsets = {2: (4, 6), 13: (4, -11), 9: (4, 4), 16: (-28, -13)}
+                        fontsize=6.2, color=INK)
+        # Keep each ID next to its own marker and clear of the lines.
+        offsets = {2: (-4, 5), 13: (-6, -10), 9: (-4, 5), 16: (-15, 4)}
         for task_id in released:
             task = task_by_id[task_id]
-            ax.scatter(task.x, task.y, s=40, color=colour[released_types[task_id]],
+            ax.scatter(task.x, task.y, s=24, color=colour[released_types[task_id]],
                        edgecolor="white", linewidth=0.5, zorder=5)
             ax.annotate(f"T{task_id}", (task.x, task.y),
                         xytext=offsets[task_id], textcoords="offset points",
-                        fontsize=6.8, color=INK, zorder=6)
+                        fontsize=6.2, color=INK, zorder=6)
         ax.set_xlabel("x (m)", fontsize=7)
     axes[0].set_ylabel("y (m)", fontsize=7)
     from matplotlib.lines import Line2D
@@ -137,8 +139,9 @@ def draw(output, config, robots, tasks, failed, released, before, after):
               Line2D([0], [0], marker="X", linestyle="none", color=ORANGE,
                      markersize=6, label="Failed robot")]
     fig.legend(handles=legend, loc="lower center", ncol=4, frameon=False,
-               fontsize=6.8, bbox_to_anchor=(0.5, 0.0), columnspacing=1.0)
-    fig.subplots_adjust(left=0.055, right=0.99, top=0.91, bottom=0.18, wspace=0.04)
+               fontsize=6.4, bbox_to_anchor=(0.5, -0.06), columnspacing=0.8,
+               handletextpad=0.1)
+    fig.subplots_adjust(left=0.09, right=0.99, top=0.92, bottom=0.22, wspace=0.08)
     output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output, bbox_inches="tight", pad_inches=0.04)
     plt.close(fig)

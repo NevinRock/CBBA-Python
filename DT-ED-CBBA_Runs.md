@@ -64,21 +64,25 @@ Current exports cover final consistency, path ownership and bid agreement, sched
 
 ## Paper statistics and figures
 
-Three scripts turn the committed formal trials into the numbers and figures of
+Four scripts turn the committed formal trials into the numbers and figures of
 the DT-ED-CBBA paper. The stats and figure scripts do not rerun any trials. The
 trigger script reruns one formal trial with message tracing and stops unless the
-rerun reproduces that trial's row in `trials.csv`. They need Matplotlib.
+rerun reproduces that trial's row in `trials.csv`. The reallocation script replays one
+formal trial and stops unless its initial allocation and number of assigned tasks match
+the saved ones. They need Matplotlib.
 
 ```powershell
 python test/dt_ed_cbba_paper_stats.py     # -> results/dt_ed_cbba/formal/paper_stats.json
 python test/dt_ed_cbba_paper_figures.py   # -> results/dt_ed_cbba/formal/figures/fig{2,3,4}_*.pdf
 python test/dt_ed_cbba_trigger_figure.py  # -> results/dt_ed_cbba/formal/figures/fig_triggers.pdf
+python test/dt_ed_cbba_reallocation_figure.py results/dt_ed_cbba/formal results/dt_ed_cbba/formal/figures/fig5_reallocation.pdf
 ```
 
-All three take optional arguments `RESULTS_DIR OUT`. To write the figures straight
-into the report repository, run
+All four take optional arguments `RESULTS_DIR OUT`. For the reallocation script, `OUT` is
+a PDF path. To write the figures straight into the report repository, run
 `python test/dt_ed_cbba_paper_figures.py results/dt_ed_cbba/formal ../coursework/report_2/figures`,
-and the same arguments for the trigger script.
+and the same arguments for the trigger script. For the reallocation script, add
+`/fig5_reallocation.pdf` to the second argument.
 The figure PDFs are not committed here. The paper repository keeps the rendered copies.
 
 | Figure | Contents | Parameters |
@@ -86,6 +90,7 @@ The figure PDFs are not committed here. The paper repository keeps the rendered 
 | Fig. 2 | Valid allocations at round 100 (% of 50) against loss, with 95% Wilson bands | One panel per team size (6, 12 and 24 robots before failure). Solid lines show all four methods on the minimum connected range. A dashed line shows plain ED-CBBA on the complete graph. The script stops if any other method is ever invalid on the complete graph. |
 | Fig. 3 | Mean modeled directed link-attempt bytes (decimal MB, log scale) against loss | 24 robots, one panel per topology, all four methods |
 | Fig. 4 | Mean link-attempt bytes split into state messages, digests, and repair requests with their responses. Each bar is labelled with its valid allocations. | 24 robots, minimum connected range, 30% and 60% loss. Plain ED-CBBA, periodic rebroadcast and DT-ED-CBBA are shown. |
+| Fig. 5 | Owners of the failed robot's four tasks before the failure and after DT-ED-CBBA recovery | 6 robots, minimum connected range, 30% loss, seed 12 |
 
 The trigger script writes `fig_triggers.pdf`, a raster of every ordinary state
 broadcast, digest round, repair request and repair response by survivor and round

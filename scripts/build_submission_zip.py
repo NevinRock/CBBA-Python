@@ -53,6 +53,7 @@ REPO_FILES = {
     "test/dt_ed_cbba_paper_stats.py": "test/dt_ed_cbba_paper_stats.py",
     "test/dt_ed_cbba_graph_stats.py": "test/dt_ed_cbba_graph_stats.py",
     "test/dt_ed_cbba_paper_figures.py": "test/dt_ed_cbba_paper_figures.py",
+    "test/dt_ed_cbba_reallocation_figure.py": "test/dt_ed_cbba_reallocation_figure.py",
     "test/dt_ed_cbba_trigger_figure.py": "test/dt_ed_cbba_trigger_figure.py",
     "test/render_dt_demo.py": "test/render_dt_demo.py",
     # Tests of the above
@@ -223,7 +224,8 @@ def smoke_test(report):
             if (top / "paper/generated" / name).read_text() != committed.read_text():
                 fail(f"the regenerated {name} differs from {committed}")
             print(f"{name} matches the paper's")
-        for name in ("fig2_validity", "fig3_link_bytes", "fig4_composition"):
+        for name in ("fig2_validity", "fig3_link_bytes", "fig4_composition",
+                     "fig5_reallocation"):
             if not (top / f"paper/figures/{name}.pdf").is_file():
                 fail(f"{name}.pdf was not written")
         if shutil.which("pdflatex"):
